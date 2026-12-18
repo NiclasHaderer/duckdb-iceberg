@@ -10,7 +10,6 @@
 
 namespace duckdb {
 class IcebergTransaction;
-struct IRCAPISchema;
 
 class IcebergSchemaEntry : public SchemaCatalogEntry {
 public:

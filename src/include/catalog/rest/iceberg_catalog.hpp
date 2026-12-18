@@ -64,6 +64,8 @@ public:
 	ErrorData SupportsCreateTable(BoundCreateTableInfo &info) override;
 	//! Applies IDENTIFIER_CASE to a namespace or table name
 	string FoldIdentifier(const string &name) const;
+	bool NamespaceAllowed(const string &name) const;
+	bool ShouldListChildren(const string &name) const;
 	//! Applies IDENTIFIER_CASE to the schema and name parts, keeping the catalog alias as written
 	QualifiedName FoldName(const QualifiedName &name) const;
 	//! The key of a namespace in the schema set: its schema parts, from 'start' on, joined with '.'
@@ -74,6 +76,7 @@ public:
 
 public:
 	void Initialize(bool load_builtin) override;
+	void FinalizeLoad(optional_ptr<ClientContext> context) override;
 	string GetCatalogType() override {
 		return "iceberg";
 	}

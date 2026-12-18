@@ -347,7 +347,19 @@ bool IcebergCommitPlan::StageTables(ClientContext &context, IcebergStagedCommit 
 void IcebergCommitPlan::OnTablesUpdated(ClientContext &context) {
 	transaction.CleanupExpiredSnapshotFiles(*transaction.GetAlterUpdate(), context);
 	for (auto &entry : transaction.GetAlterUpdate()->updated_tables) {
-		entry.second.get().InvalidateCachedTable(false);
+		auto &table = entry.second.get();
+		const auto &data = table.transaction_data;
+		const bool definition_changed =
+		    data && (data->has_assert_create || data->initial_schema_id != table.GetMetadata().GetCurrentSchemaId() ||
+		             data->HasUpdate(IcebergTableUpdateType::SET_PROPERTIES) ||
+		             data->HasUpdate(IcebergTableUpdateType::REMOVE_PROPERTIES));
+		if (definition_changed ||
+		    std::any_of(transaction.created_tables.begin(), transaction.created_tables.end(),
+		                [&](const IcebergCreatedTableRecord &created) { return created.id == entry.first; })) {
+			table.schema.tables.PublishCommitted(table);
+		} else if (table.HasTransactionUpdates()) {
+			table.InvalidateCachedTable(false);
+		}
 	}
 }
 
@@ -364,7 +376,7 @@ void IcebergCommitPlan::OnTableDropped(ClientContext &context) {
 	drop_info.type = CatalogType::TABLE_ENTRY;
 	drop_info.GetQualifiedNameMutable() = Identifier(table.name);
 	drop_info.if_not_found = OnEntryNotFound::RETURN_NULL;
-	table.schema.DropEntry(context, drop_info, true);
+	table.schema.tables.DropEntry(context, drop_info, true);
 }
 
 IcebergEntryId IcebergCommitPlan::RenamedTable() const {
@@ -399,6 +411,12 @@ vector<IcebergEntryId> IcebergCommitPlan::DroppedViews() const {
 }
 
 void IcebergCommitPlan::OnViewsDropped() {
+	for (auto &id : transaction.deleted_views) {
+		auto schema = transaction.schemas.find(id.ns.ToString());
+		if (schema != transaction.schemas.end()) {
+			schema->second->tables.SetView(id.name, nullptr);
+		}
+	}
 	transaction.deleted_views.clear();
 }
 
@@ -438,6 +456,11 @@ vector<IcebergNewView> IcebergCommitPlan::CreatedViews() const {
 }
 
 void IcebergCommitPlan::OnViewsCreated() {
+	for (auto &created : transaction.created_views) {
+		auto &view = transaction.views.at(created.first);
+		auto &schema = view->ParentSchema().Cast<IcebergSchemaEntry>();
+		schema.tables.SetView(created.first.name, std::move(view));
+	}
 	transaction.created_views.clear();
 }
 

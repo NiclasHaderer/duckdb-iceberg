@@ -13,6 +13,7 @@
 #include "duckdb/common/unique_ptr.hpp"
 
 #include "catalog/iceberg_catalog_types.hpp"
+#include "catalog/iceberg_load_cache.hpp"
 
 namespace duckdb {
 
@@ -139,8 +140,7 @@ public:
 	//! Creates a namespace right away, outside of a transaction (DEFAULT_SCHEMA_POLICY 'create'). A namespace that
 	//! exists already is not an error
 	virtual void CreateNamespace(ClientContext &context, const IcebergNamespace &ns) = 0;
-	//! Lists the namespaces under 'parent' (all levels, if the backend lists nested namespaces). A refused listing
-	//! returns the namespaces listed so far
+	//! Lists the immediate children of 'parent'. A refused listing returns the namespaces listed so far.
 	virtual vector<IcebergNamespace> ListNamespaces(ClientContext &context, const IcebergNamespace &parent) = 0;
 	virtual IcebergCatalogResult<case_insensitive_map_t<string>>
 	LoadNamespaceProperties(ClientContext &context, const IcebergNamespace &ns) = 0;
@@ -159,6 +159,9 @@ public:
 	//! Prepares a lookup for the caller or a worker. A backend without a cache only implements LoadTable.
 	unique_ptr<IcebergTableLoad> CreateTableLoad(IcebergEntryId id);
 	virtual optional_ptr<IcebergTableCache> GetTableCache() {
+		return nullptr;
+	}
+	virtual optional_ptr<LoadViewResultCache> GetViewCache() {
 		return nullptr;
 	}
 	virtual IcebergCatalogResult<shared_ptr<const IcebergLoadedView>> LoadView(ClientContext &context,

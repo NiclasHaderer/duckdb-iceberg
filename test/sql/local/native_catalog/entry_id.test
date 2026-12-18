@@ -79,12 +79,37 @@ does not exist
 statement ok
 ROLLBACK;
 
+query I
+SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
+	'{"method":"POST","path":"/v1/namespaces/default/views","status":200,"body":{}}');
+----
+204
+
+statement ok
+ATTACH '' AS eager_lake (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
+	AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none', TABLE_RESOLUTION 'eager');
+
+statement ok
+CREATE VIEW eager_lake.default."eu.summary" AS SELECT 44 AS n;
+
+query TI
+SELECT view_name, contains(sql, '44') FROM duckdb_views()
+WHERE database_name = 'eager_lake' AND view_name = 'eu.summary';
+----
+eu.summary	true
+
+statement ok
+DETACH eager_lake;
+
 # Expiration uses the schema already resolved by the transaction, even without permission to list namespaces.
 query I
 SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 	'{"method":"GET","path":"/v1/namespaces","status":403,"body":{"error":{"code":403,"message":"listing denied","type":"ForbiddenException"}}}');
 ----
 204
+
+statement ok
+CALL enable_logging('HTTP', storage='memory');
 
 statement ok
 BEGIN;
@@ -101,3 +126,8 @@ already accessed in this transaction
 
 statement ok
 ROLLBACK;
+
+query I
+SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url LIKE '%/v1/namespaces';
+----
+0

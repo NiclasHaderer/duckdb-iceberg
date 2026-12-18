@@ -24,7 +24,7 @@ optional_ptr<CatalogEntry> IcebergSchemaSet::GetEntry(ClientContext &context, co
 	}
 
 	// If the schema was deleted in this transaction, treat it as non-existent
-	if (iceberg_transaction.deleted_schemas.count(name)) {
+	if (!ic_catalog.NamespaceAllowed(name) || iceberg_transaction.deleted_schemas.count(name)) {
 		if (if_not_found == OnEntryNotFound::RETURN_NULL) {
 			return nullptr;
 		}
@@ -104,6 +104,7 @@ void IcebergSchemaSet::Scan(ClientContext &context, const std::function<void(Cat
 }
 
 vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::GetEntries(ClientContext &context) {
+	RefreshCatalogMetadataIfNeeded(context, false);
 	annotated_lock_guard<annotated_mutex> l(entry_lock);
 	auto &iceberg_transaction = IcebergTransaction::Get(context, catalog);
 	LoadEntriesInternal(context);
@@ -132,12 +133,14 @@ void IcebergSchemaSet::AddEntry(const string &name, shared_ptr<IcebergSchemaEntr
 	D_ASSERT(entry);
 	annotated_lock_guard<annotated_mutex> l(entry_lock);
 	entries[name] = std::move(entry);
+	++namespace_changes;
 }
 
 void IcebergSchemaSet::RemoveEntry(const string &name, bool dropped) {
 	annotated_lock_guard<annotated_mutex> l(entry_lock);
 	entries.erase(name);
 	if (dropped) {
+		++namespace_changes;
 		namespace_oids.erase(name);
 	}
 }
@@ -147,7 +150,7 @@ shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::MakeEntry(ClientContext &contex
 	return MakeEntryInternal(IcebergTransaction::Get(context, catalog), std::move(namespace_items));
 }
 
-shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::MakeEntryInternal(IcebergTransaction &transaction,
+shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::MakeEntryInternal(optional_ptr<IcebergTransaction> transaction,
                                                                    vector<string> namespace_items) {
 	CreateSchemaInfo info;
 	info.internal = false;
@@ -157,17 +160,16 @@ shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::MakeEntryInternal(IcebergTransa
 	if (namespace_items.size() > 1) {
 		vector<string> parent_items(namespace_items.begin(), namespace_items.end() - 1);
 		auto parent_key = StringUtil::Join(parent_items, IcebergSchemaEntry::NAMESPACE_DELIMITER);
-		parent = transaction.created_schemas.GetSharedEntry(parent_key);
-		if (!parent) {
-			auto transaction_parent = transaction.schemas.find(parent_key);
-			auto catalog_parent = entries.find(parent_key);
-			if (transaction_parent != transaction.schemas.end()) {
-				parent = transaction_parent->second;
-			} else if (catalog_parent != entries.end()) {
-				parent = catalog_parent->second;
-			} else {
-				parent = MakeEntryInternal(transaction, std::move(parent_items));
+		if (transaction) {
+			parent = transaction->created_schemas.GetSharedEntry(parent_key);
+			if (!parent && transaction->schemas.count(parent_key)) {
+				parent = transaction->schemas.at(parent_key);
 			}
+		}
+		if (!parent) {
+			auto existing = entries.find(parent_key);
+			parent =
+			    existing != entries.end() ? existing->second : MakeEntryInternal(transaction, std::move(parent_items));
 		}
 	}
 	info.SetQualifiedName(QualifiedName(info.GetQualifiedName().Catalog(), name, info.GetQualifiedName().Name()));
@@ -190,22 +192,45 @@ shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::MakeEntryInternal(IcebergTransa
 void IcebergSchemaSet::LoadEntriesInternal(ClientContext &context) {
 	auto &ic_catalog = catalog.Cast<IcebergCatalog>();
 	auto &iceberg_transaction = IcebergTransaction::Get(context, catalog);
-	bool schema_listed = iceberg_transaction.called_list_schemas;
-	if (schema_listed) {
+	if (ic_catalog.attach_options.table_resolution == IcebergTableResolution::EAGER ||
+	    iceberg_transaction.called_list_schemas) {
 		return;
 	}
-	// The local executor drains on scope exit; the task retains its result storage until it finishes.
-	IcebergRequestExecutor executor(context, ic_catalog.GetBackend());
-	auto result = executor.Schedule(IcebergListNamespacesOp {IcebergNamespace()});
-	auto schemas = executor.WaitAndTakeResult(*result);
-	if (context.IsInterrupted()) {
-		throw InterruptException();
-	}
-	ApplyListResult(iceberg_transaction, std::move(schemas));
+	auto schemas = ListNamespaces(context);
+	// An explicit lookup can reach a namespace omitted from the listing. Keep it for the permission check.
+	ApplyListResult(schemas, false);
 	iceberg_transaction.called_list_schemas = true;
 }
 
-void IcebergSchemaSet::ApplyListResult(IcebergTransaction &transaction, vector<IcebergNamespace> schemas) {
+vector<IcebergNamespace> IcebergSchemaSet::ListNamespaces(ClientContext &context) {
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	// The local executor drains on scope exit. The task retains its result storage until it finishes.
+	IcebergRequestExecutor executor(context, ic.GetBackend());
+	auto list = [&](const IcebergNamespace &parent) {
+		auto result = executor.Schedule(IcebergListNamespacesOp {parent});
+		auto listing = executor.WaitAndTakeResult(*result);
+		context.InterruptCheck();
+		return listing;
+	};
+	auto namespaces = list({});
+	if (ic.attach_options.support_nested_namespaces) {
+		for (idx_t i = 0; i < namespaces.size(); i++) {
+			auto &parent = namespaces[i];
+			if (parent.levels.empty() || !ic.ShouldListChildren(parent.ToString())) {
+				continue;
+			}
+			auto children = list(parent);
+			namespaces.insert(namespaces.end(), std::make_move_iterator(children.begin()),
+			                  std::make_move_iterator(children.end()));
+		}
+	}
+	return namespaces;
+}
+
+vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
+                                                                         bool prune) {
+	vector<shared_ptr<IcebergSchemaEntry>> result;
+	unordered_set<string> listed;
 	// parents first, so that a nested namespace links to the entry of its parent
 	std::stable_sort(schemas.begin(), schemas.end(), [](const IcebergNamespace &lhs, const IcebergNamespace &rhs) {
 		return lhs.levels.size() < rhs.levels.size();
@@ -215,8 +240,75 @@ void IcebergSchemaSet::ApplyListResult(IcebergTransaction &transaction, vector<I
 		    std::any_of(schema.levels.begin(), schema.levels.end(), [](const string &item) { return item.empty(); })) {
 			throw InvalidConfigurationException("Iceberg catalog returned an empty namespace name");
 		}
-		CreateEntryInternal(MakeEntryInternal(transaction, std::move(schema.levels)));
+		auto name = schema.ToString();
+		if (!catalog.Cast<IcebergCatalog>().NamespaceAllowed(name)) {
+			continue;
+		}
+		if (prune) {
+			listed.insert(name);
+		}
+		auto existing = entries.find(name);
+		if (existing != entries.end() && existing->second->DoesExist()) {
+			result.push_back(existing->second);
+		} else {
+			result.push_back(CreateEntryInternal(MakeEntryInternal(nullptr, std::move(schema.levels))));
+		}
 	}
+	if (prune) {
+		for (auto it = entries.begin(); it != entries.end();) {
+			if (!listed.count(it->first)) {
+				it->second->tables.Invalidate();
+				namespace_oids.erase(it->first);
+				it = entries.erase(it);
+			} else {
+				++it;
+			}
+		}
+	}
+	return result;
+}
+
+bool IcebergSchemaSet::RefreshCatalogMetadataIfNeeded(ClientContext &context, bool force) {
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	// Metadata queries can use the entries already loaded while another refresh is in progress.
+	// An explicit refresh must wait and fetch a new listing of its own.
+	unique_lock<mutex> refresh(refresh_lock, std::defer_lock);
+	if (force) {
+		refresh.lock();
+		// A forced refresh can start before the previous listing expires. If it stops halfway
+		// through, the next scan should retry instead of reusing a partially updated catalog.
+		refreshed_at = {};
+	} else if (ic.attach_options.table_resolution == IcebergTableResolution::LAZY || !refresh.try_lock()) {
+		return true;
+	}
+	auto now = std::chrono::steady_clock::now();
+	auto interval = std::chrono::microseconds(ic.attach_options.max_table_metadata_staleness_micros);
+	if (refreshed_at != std::chrono::steady_clock::time_point() && now - refreshed_at < interval) {
+		return true;
+	}
+	idx_t generation;
+	{
+		annotated_lock_guard<annotated_mutex> guard(entry_lock);
+		generation = namespace_changes;
+	}
+	auto listing = ListNamespaces(context);
+	vector<shared_ptr<IcebergSchemaEntry>> schemas;
+	{
+		annotated_lock_guard<annotated_mutex> guard(entry_lock);
+		if (generation != namespace_changes) {
+			return false;
+		}
+		schemas = ApplyListResult(listing, true);
+	}
+
+	bool success = true;
+	for (auto &schema : schemas) {
+		context.InterruptCheck();
+		success &= schema->tables.Refresh(context);
+	}
+	context.InterruptCheck();
+	refreshed_at = now;
+	return success;
 }
 
 shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::CreateEntryInternal(shared_ptr<IcebergSchemaEntry> entry) {

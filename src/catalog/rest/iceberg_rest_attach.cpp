@@ -65,8 +65,6 @@ void IcebergRestBackend::ParseOptions(IcebergAttachInput &input, IcebergRestOpti
 			    argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "remove_files_on_delete") {
 			attach_options.remove_files_on_delete = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
-		} else if (lower_name == "support_nested_namespaces") {
-			attach_options.support_nested_namespaces = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "purge_requested") {
 			attach_options.purge_requested = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "default_table_location_from_namespace") {
@@ -77,16 +75,11 @@ void IcebergRestBackend::ParseOptions(IcebergAttachInput &input, IcebergRestOpti
 		} else if (lower_name == "encode_entire_prefix") {
 			attach_options.encode_entire_prefix = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "max_table_staleness") {
-			auto interval_option = argument.DefaultCastAs(LogicalType::INTERVAL);
-			auto interval_value = interval_option.GetValue<interval_t>();
-			int64_t interval_in_micros = 0;
-			if (!Interval::TryGetMicro(interval_value, interval_in_micros)) {
-				throw ConversionException("Could not get interval information from %s", interval_option.ToString());
+			auto micros = IcebergAttachInput::ParseStaleness(argument);
+			if (micros < 0) {
+				throw InvalidConfigurationException("'%s' cannot be negative", lower_name);
 			}
-			if (interval_in_micros < 0) {
-				throw InvalidConfigurationException("'max_table_staleness' cannot be negative");
-			}
-			attach_options.max_table_staleness_micros = interval_in_micros;
+			attach_options.max_table_staleness_micros = micros;
 		} else {
 			attach_options.options.emplace(entry);
 		}

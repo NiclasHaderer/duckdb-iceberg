@@ -58,7 +58,7 @@ shared_ptr<IcebergTable> ReloadIcebergTableShared(ClientContext &context, const 
 	auto table_name_string = table_name.Name().GetIdentifierName();
 	auto table_info = IcebergTable::CreatePlaceholder(iceberg_schema.ParentCatalog().Cast<IcebergCatalog>(),
 	                                                  iceberg_schema, table_name_string);
-	if (!tables.FillEntry(context, *table_info)) {
+	if (!tables.FillEntry(context, table_info)) {
 		throw InvalidInputException("%s: table '%s' not found in schema '%s.%s'", function_name, table_name_string,
 		                            table_name.Catalog().GetIdentifierName(),
 		                            IcebergCatalog::GetNamespaceKey(table_name.SchemaPath()));

@@ -220,6 +220,9 @@ public:
 	//! Called on the creating thread after Execute succeeded: offers 'table' as the shared generation of the table.
 	//! Returns the generation to invalidate on a later write, or nullptr if it was not cached.
 	virtual shared_ptr<const IcebergLoadedTable> Publish(shared_ptr<const IcebergLoadedTable> table);
+	virtual bool PublishMissing() {
+		return true;
+	}
 
 public:
 	const IcebergEntryId id;

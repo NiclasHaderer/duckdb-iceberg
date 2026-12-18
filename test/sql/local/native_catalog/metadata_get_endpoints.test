@@ -75,6 +75,11 @@ SELECT contains(content, 'SELECT 7 AS id') FROM read_text('{TEST_DIR}/view_expor
 ----
 true
 
+query T
+SELECT column_name FROM duckdb_columns() WHERE database_name = 'lazy_views' AND table_name = 'v';
+----
+__
+
 statement ok
 SELECT * FROM script_get('/v1/copy/namespaces/main/views/v',
 	'{"error":{"message":"view denied","type":"ForbiddenException","code":403}}', status_code := 403);
@@ -85,6 +90,16 @@ query TT
 SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'eager_views' AND table_name = 'v';
 ----
 __	UNKNOWN
+
+statement ok
+SELECT * FROM script_get('/v1/copy/namespaces/main/views/v',
+	replace(getvariable('copy_view'), 'SELECT 7 AS id', 'SELECT FROM'));
+CALL iceberg_force_refresh_metadata('eager_views');
+
+query T
+SELECT sql FROM duckdb_views() WHERE database_name = 'eager_views' AND view_name = 'v';
+----
+SELECT FROM
 
 statement ok
 DETACH eager_views;
@@ -123,6 +138,7 @@ SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url = 'http://iceb
 1
 
 statement ok
+CALL disable_logging();
 DETACH lazy_views;
 DETACH copied;
 
@@ -148,6 +164,15 @@ SELECT * FROM script_get('/v1/team/warehouse/namespaces/parent%1Fchild%20west/ta
 204
 
 statement ok
+ATTACH '' AS routed (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse', TABLE_RESOLUTION 'eager');
+
+query TT
+SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x';
+----
+id	INTEGER
+
+statement ok
 CALL enable_logging('HTTP');
 
 statement ok
@@ -155,7 +180,7 @@ SET redact_http_logs = false;
 
 statement ok
 ATTACH '' AS cached (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
-	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse');
+	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse', MAX_TABLE_STALENESS '1 hour');
 
 query T
 SHOW TABLES FROM cached."parent.child west";
@@ -177,15 +202,6 @@ SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url = 'http://iceb
 ----
 0
 
-statement ok
-ATTACH '' AS routed (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
-	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse', TABLE_RESOLUTION 'eager');
-
-query TT
-SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x';
-----
-id	INTEGER
-
 query I
 SELECT * FROM script_get(replace(getvariable('view_path'), '/views/', '/tables/'),
 	'{"error":{"message":"not a table","type":"NoSuchTableException","code":404}}', status_code := 404);
@@ -194,6 +210,49 @@ SELECT * FROM script_get(replace(getvariable('view_path'), '/views/', '/tables/'
 
 query I
 SELECT id FROM cached."parent.child west"."v+x";
+----
+7
+
+# SHOW ALL TABLES joins these two scans by OID, even if another connection reads the view in between.
+statement ok
+BEGIN;
+SET VARIABLE view_oid_before = (SELECT view_oid FROM duckdb_views() WHERE database_name = 'routed' AND view_name = 'v+x');
+
+query I other
+SELECT id FROM routed.parent."child west"."v+x";
+----
+7
+
+query I
+SELECT table_oid = getvariable('view_oid_before') FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x';
+----
+true
+
+statement ok
+COMMIT;
+
+query I
+SELECT * FROM script_get(getvariable('view_path'), replace(getvariable('view_body'), '"name":"id"', '"name":"renamed"'));
+----
+204
+
+query II
+SELECT (SELECT id FROM cached."parent.child west"."v+x"), (SELECT renamed FROM routed.parent."child west"."v+x");
+----
+7	7
+
+query TT
+SELECT database_name, column_name FROM duckdb_columns()
+WHERE database_name IN ('cached', 'routed') AND table_name = 'v+x' ORDER BY 1;
+----
+cached	id
+routed	renamed
+
+statement ok
+CALL iceberg_force_refresh_metadata('cached');
+
+query I
+SELECT renamed FROM cached."parent.child west"."v+x";
 ----
 7
 
@@ -219,8 +278,41 @@ SELECT * FROM duckdb_views() WHERE database_name = 'cached';
 ----
 HTTP 500
 
+query I
+CALL iceberg_force_refresh_metadata('routed');
+----
+false
+
 statement ok
 DETACH cached;
+
+query I
+SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
+	json_object('method', 'DELETE', 'path', getvariable('view_path'), 'status', 204, 'body', NULL)::VARCHAR);
+----
+204
+
+statement ok
+DROP VIEW routed.parent."child west"."v+x";
+
+query II
+SELECT (SELECT count(*) FROM duckdb_views() WHERE database_name = 'routed' AND view_name = 'v+x'),
+       (SELECT count(*) FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x');
+----
+0	0
+
+query I
+SELECT * FROM script_get('/v1/team/warehouse/namespaces/parent%1Fchild%20west/views', '{"identifiers":[]}');
+----
+204
+
+statement ok
+CALL iceberg_force_refresh_metadata('routed');
+
+query I
+SELECT count(*) FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x';
+----
+0
 
 # Prime the regular loader's ETag cache before the diagnostic binds the table in a new transaction.
 query I
@@ -280,6 +372,22 @@ WHERE request.type = 'GET' AND request.url = 'http://iceberg-mock.invalid' || ge
 ----
 2
 
+# Another connection sees the replacement table while this transaction still holds the view.
+query I
+SELECT * FROM script_get(replace(getvariable('view_path'), '/views/', '/tables/'), getvariable('table_body'));
+----
+204
+
+query I other
+SELECT id FROM routed.parent."child west"."v+x";
+----
+42
+
+query T
+SELECT table_type FROM information_schema.tables WHERE table_catalog = 'routed' AND table_name = 'v+x';
+----
+VIEW
+
 query I
 SELECT * FROM script_get(getvariable('view_path'), '{"message":"view denied"}', status_code := 403);
 ----
@@ -292,3 +400,8 @@ GET request to 'http://iceberg-mock.invalid/v1/team/warehouse/namespaces/parent%
 
 statement ok
 ROLLBACK;
+
+query T
+SELECT table_type FROM information_schema.tables WHERE table_catalog = 'routed' AND table_name = 'v+x';
+----
+BASE TABLE

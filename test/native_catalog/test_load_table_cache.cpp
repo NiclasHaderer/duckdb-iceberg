@@ -12,6 +12,7 @@
 #include "catalog/rest/iceberg_rest_backend.hpp"
 #include "catalog/rest/iceberg_file_credentials.hpp"
 #include "catalog/rest/transaction/iceberg_transaction.hpp"
+#include "catalog/rest/storage/authorization/none.hpp"
 #include "catalog/rest/storage/authorization/sigv4.hpp"
 #include "catalog/rest/storage/iceberg_table_secret_provider.hpp"
 #include "maintenance/orphan_scanner.hpp"
@@ -165,6 +166,90 @@ TEST_CASE("An uncached table lookup runs LoadTable on the request executor", "[i
 	CHECK(missing->Execute(context).Status() == IcebergCatalogStatus::NOT_FOUND);
 }
 
+TEST_CASE("View loads release the response when reuse is disabled", "[iceberg_cache]") {
+	auto staleness = GENERATE(optional_idx(), optional_idx(0));
+	LoadViewResultCache cache(staleness);
+	auto view = make_shared_ptr<const IcebergLoadedView>();
+	weak_ptr<const IcebergLoadedView> lifetime(view);
+	REQUIRE(cache.BeginLoad({IcebergNamespace({"default"}), "v"})->TryPublish(std::move(view)));
+	CHECK(lifetime.expired());
+}
+
+TEST_CASE("A maintenance read lets an ongoing metadata refresh cache the table", "[iceberg_cache]") {
+	LoadTableCacheTest test;
+	auto pending = test.Cache().BeginLoad(test.key);
+	test.Query("CALL truncate_duckdb_logs()");
+	auto result = test.Rest().LoadTable(*test.connection.context, test.key);
+	REQUIRE(result.Ok());
+	REQUIRE(test.LastValidator().IsNull());
+	REQUIRE(pending->TryPublish(pending->cached_result, pending->etag));
+}
+
+TEST_CASE("Catalog metadata refresh after concurrent DDL or interruption", "[iceberg_cache]") {
+	struct ListingRequest : NoneAuthorization {
+		using NoneAuthorization::NoneAuthorization;
+
+		unique_ptr<HTTPResponse> Request(RequestType type, ClientContext &context, const IRCEndpointBuilder &endpoint,
+		                                 HTTPHeaders &headers, const string &data) override {
+			auto result = NoneAuthorization::Request(type, context, endpoint, headers, data);
+			if (StringUtil::EndsWith(endpoint.GetURLEncoded(), suffix) && ++listings == 1) {
+				after_list();
+			}
+			return result;
+		}
+
+		string suffix = "/tables";
+		idx_t listings = 0;
+		std::function<void()> after_list;
+	};
+
+	LoadTableCacheTest test;
+	auto &context = *test.connection.context;
+	auto &table = test.Table();
+	test.Catalog().attach_options.table_resolution = IcebergTableResolution::EAGER;
+	auto &schemas = test.Catalog().GetSchemas();
+	REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+	auto request = make_uniq<ListingRequest>(test.Catalog().GetAttached());
+	auto &listing = *request;
+	test.Rest().auth_handler = std::move(request);
+
+	SECTION("a schema change discards the listing and the next scan retries") {
+		listing.suffix = "/namespaces";
+		listing.after_list = [&] {
+			schemas.RemoveEntry("default", true);
+		};
+		REQUIRE_FALSE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		schemas.GetEntries(context);
+		CHECK(listing.listings == 2);
+	}
+	SECTION("an update to a listed table leaves the listing valid") {
+		listing.after_list = [&] {
+			table.schema.tables.PublishCommitted(table);
+		};
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
+		CHECK(listing.listings == 1);
+	}
+	SECTION("CREATE TABLE invalidates a listing already in progress") {
+		listing.after_list = [&] {
+			auto created = table.Copy();
+			created.name = "new_table";
+			table.schema.tables.PublishCommitted(created);
+		};
+		REQUIRE_FALSE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
+		CHECK(listing.listings == 1);
+	}
+	SECTION("an interrupted forced refresh retries before the previous listing expires") {
+		listing.after_list = [] {
+			throw InterruptException();
+		};
+		REQUIRE_THROWS(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
+		CHECK(listing.listings == 2);
+	}
+}
+
 TEST_CASE("A REST lookup publishes only a successfully initialized, current generation", "[iceberg_cache]") {
 	LoadTableCacheTest test;
 	auto &context = *test.connection.context;
@@ -256,10 +341,7 @@ TEST_CASE("LoadTable publishes and evicts dotted identifiers independently", "[i
 	REQUIRE(load->TryPublish(first, "\"A\""));
 	REQUIRE(other_load->TryPublish(second, "\"B\""));
 	auto lookup = [&](const IcebergEntryId &key) {
-		shared_ptr<const IcebergLoadTableResponse> response;
-		cache.Get(context, key,
-		          [&](shared_ptr<const IcebergLoadTableResponse> cached) { response = std::move(cached); });
-		return response;
+		return cache.Lookup(context, key);
 	};
 	REQUIRE(lookup(table_key) == first);
 	REQUIRE(lookup(other_key) == second);
@@ -458,10 +540,9 @@ TEST_CASE("Staleness reads and table copies share metadata until a writer detach
 	auto publication = test.Cache().BeginLoad(test.key);
 	REQUIRE(publication->TryPublish(publication->cached_result, publication->etag));
 	auto reader = IcebergTable::CreatePlaceholder(test.Catalog(), table.schema, table.name);
-	REQUIRE(
-	    test.Cache().Get(*test.connection.context, test.key, [&](shared_ptr<const IcebergLoadTableResponse> response) {
-		    reader->InitializeFromCatalogResponse(*test.connection.context, std::move(response));
-	    }));
+	auto cached = test.Cache().Lookup(*test.connection.context, test.key);
+	REQUIRE(cached);
+	reader->InitializeFromCatalogResponse(*test.connection.context, std::move(cached));
 	REQUIRE(reader->GetMetadataOwner() == parsed);
 
 	auto &writable = copy.GetMetadataMutable();

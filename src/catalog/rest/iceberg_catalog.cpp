@@ -38,6 +38,12 @@ IcebergCatalog::~IcebergCatalog() = default;
 void IcebergCatalog::Initialize(bool load_builtin) {
 }
 
+void IcebergCatalog::FinalizeLoad(optional_ptr<ClientContext> context) {
+	if (context && attach_options.table_resolution == IcebergTableResolution::EAGER) {
+		schemas.RefreshCatalogMetadataIfNeeded(*context, true);
+	}
+}
+
 void IcebergCatalog::ScanSchemas(ClientContext &context, std::function<void(SchemaCatalogEntry &)> callback) {
 	schemas.Scan(context, [&](CatalogEntry &schema) { callback(schema.Cast<IcebergSchemaEntry>()); });
 }
@@ -65,6 +71,40 @@ string IcebergCatalog::FoldIdentifier(const string &name) const {
 		return StringUtil::Lower(name);
 	}
 	return name;
+}
+
+static bool MatchesNamespace(const unordered_set<string> &names, string path) {
+	while (true) {
+		if (names.count(path)) {
+			return true;
+		}
+		auto dot = path.rfind('.');
+		if (dot == string::npos) {
+			return false;
+		}
+		path.resize(dot);
+	}
+}
+
+bool IcebergCatalog::ShouldListChildren(const string &name) const {
+	auto path = FoldIdentifier(name);
+	if (MatchesNamespace(attach_options.denied_namespaces, path)) {
+		return false;
+	}
+	auto &allowed = attach_options.allowed_namespaces;
+	if (!allowed || MatchesNamespace(*allowed, path)) {
+		return true;
+	}
+	// A hidden parent can still lead to an explicitly allowed child.
+	path += ".";
+	return std::any_of(allowed->begin(), allowed->end(),
+	                   [&](const string &child) { return StringUtil::StartsWith(child, path); });
+}
+
+bool IcebergCatalog::NamespaceAllowed(const string &name) const {
+	auto &allowed = attach_options.allowed_namespaces;
+	auto path = FoldIdentifier(name);
+	return !MatchesNamespace(attach_options.denied_namespaces, path) && (!allowed || MatchesNamespace(*allowed, path));
 }
 
 string IcebergCatalog::GetNamespaceKey(const vector<Identifier> &schema_path, idx_t start) {
@@ -105,6 +145,9 @@ optional_ptr<CatalogEntry> IcebergCatalog::CreateSchema(CatalogTransaction trans
 	auto schema_path = info.ParentSchemas();
 	schema_path.push_back(info.SchemaName());
 	auto schema_name = GetNamespaceKey(schema_path);
+	if (!NamespaceAllowed(schema_name)) {
+		throw CatalogException("Choose a namespace included by this Iceberg attachment");
+	}
 	auto created_schema = iceberg_transaction.created_schemas.CheckPending(schema_name, info.on_conflict);
 	if (created_schema) {
 		return created_schema.get();
@@ -151,8 +194,9 @@ void IcebergCatalog::DropSchema(ClientContext &context, DropInfo &info) {
 	auto &iceberg_transaction = IcebergTransaction::Get(context, *this);
 	auto &path = info.GetQualifiedName().Path();
 	auto schema_name = GetNamespaceKey(path, path.size() > 1 ? 1 : 0);
-	bool schema_exists = iceberg_transaction.created_schemas.Contains(schema_name) ||
-	                     GetBackend().NamespaceExists(context, GetBackend().ParseNamespace(schema_name));
+	bool schema_exists = NamespaceAllowed(schema_name) &&
+	                     (iceberg_transaction.created_schemas.Contains(schema_name) ||
+	                      GetBackend().NamespaceExists(context, GetBackend().ParseNamespace(schema_name)));
 
 	if (!schema_exists) {
 		if (info.if_not_found == OnEntryNotFound::RETURN_NULL) {

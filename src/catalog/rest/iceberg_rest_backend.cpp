@@ -18,7 +18,8 @@
 namespace duckdb {
 
 IcebergRestBackend::IcebergRestBackend(const Identifier &catalog_name)
-    : IcebergCatalogBackend(TYPE), catalog_name(catalog_name), version("v1"), table_request_cache(options) {
+    : IcebergCatalogBackend(TYPE), catalog_name(catalog_name), version("v1"), table_request_cache(options),
+      view_request_cache(options.max_table_staleness_micros) {
 }
 
 IcebergRestBackend::~IcebergRestBackend() {
@@ -248,13 +249,7 @@ bool IcebergRestBackend::NamespaceExists(ClientContext &context, const IcebergNa
 }
 
 vector<IcebergNamespace> IcebergRestBackend::ListNamespaces(ClientContext &context, const IcebergNamespace &parent) {
-	auto schemas = IcebergListSchemasRequest(parent.levels).Execute(context, *this);
-	vector<IcebergNamespace> result;
-	result.reserve(schemas.size());
-	for (auto &schema : schemas) {
-		result.emplace_back(std::move(schema.items));
-	}
-	return result;
+	return IcebergListSchemasRequest(parent.levels).Execute(context, *this);
 }
 
 IcebergCatalogResult<case_insensitive_map_t<string>>
@@ -298,14 +293,7 @@ IcebergRestBackend::ListEntries(ClientContext &context, const IcebergNamespace &
 
 shared_ptr<const IcebergLoadedTable> IcebergRestBackend::GetCachedTable(ClientContext &context,
                                                                         const IcebergEntryId &table_id) {
-	// Only check cache if MAX_TABLE_STALENESS option is set
-	if (!options.max_table_staleness_micros.IsValid()) {
-		return nullptr;
-	}
-	shared_ptr<const IcebergLoadedTable> result;
-	table_request_cache.Get(context, table_id,
-	                        [&](shared_ptr<const IcebergLoadTableResponse> cached) { result = std::move(cached); });
-	return result;
+	return table_request_cache.Lookup(context, table_id);
 }
 
 namespace {
@@ -345,6 +333,10 @@ public:
 		return nullptr;
 	}
 
+	bool PublishMissing() override {
+		return publication->TryPublish(nullptr, {});
+	}
+
 private:
 	IcebergRestBackend &backend;
 	unique_ptr<LoadTableCachePublication> publication;
@@ -357,8 +349,8 @@ private:
 
 IcebergCatalogResult<shared_ptr<const IcebergLoadedTable>> IcebergRestBackend::LoadTable(ClientContext &context,
                                                                                          const IcebergEntryId &id) {
-	// A standalone read still revalidates the current generation, without publishing it to the cache.
-	return PrepareLoad(id)->Execute(context);
+	// Calling BeginLoad here would prevent an ongoing metadata refresh from caching this table.
+	return IcebergRestTableLoad(*this, id, nullptr).Execute(context);
 }
 
 unique_ptr<IcebergTableLoad> IcebergRestBackend::PrepareLoad(IcebergEntryId id) {
@@ -373,11 +365,10 @@ void IcebergRestBackend::OnTableCreated(const IcebergEntryId &table_id, shared_p
 
 void IcebergRestBackend::OnTableChanged(const IcebergEntryId &table_id, optional_ptr<const IcebergLoadedTable> table,
                                         bool dropped) {
-	// Without MAX_TABLE_STALENESS a changed table is revalidated on its next load anyway
-	if (!dropped && !options.max_table_staleness_micros.IsValid()) {
-		return;
-	}
-	table_request_cache.EvictIfCurrent(table_id, table);
+	// Without MAX_TABLE_STALENESS the next load revalidates the ETag. We still need to prevent
+	// a request started before the write from caching stale metadata.
+	table_request_cache.EvictIfCurrent(table_id,
+	                                   dropped || options.max_table_staleness_micros.IsValid() ? table : nullptr);
 }
 
 IcebergCatalogResult<shared_ptr<const IcebergLoadedView>> IcebergRestBackend::LoadView(ClientContext &context,

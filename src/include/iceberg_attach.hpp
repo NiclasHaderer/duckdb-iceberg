@@ -17,8 +17,8 @@ enum class IcebergAuthorizationType : uint8_t { OAUTH2, SIGV4, NONE, INVALID };
 
 enum class IRCAccessDelegationMode : uint8_t { NONE, VENDED_CREDENTIALS };
 
-//! LAZY lists table and view names with a placeholder column until a lookup loads them.
-//! EAGER loads the columns while listing, at the cost of one request per table or view.
+//! LAZY lists table and view names with a placeholder column until a lookup or explicit refresh loads them.
+//! EAGER loads the columns at attach and refresh, at the cost of one request per table or view.
 enum class IcebergTableResolution : uint8_t { LAZY, EAGER };
 
 //! How ATTACH treats the namespace named by DEFAULT_SCHEMA:
@@ -35,6 +35,10 @@ enum class IcebergIdentifierCase : uint8_t { PRESERVE_CASE, LOWERCASE };
 //! belong to its backend.
 struct IcebergAttachOptions {
 	IcebergTableResolution table_resolution = IcebergTableResolution::LAZY;
+	bool support_nested_namespaces = false;
+	optional<unordered_set<string>> allowed_namespaces;
+	unordered_set<string> denied_namespaces;
+	int64_t max_table_metadata_staleness_micros = 30 * Interval::MICROS_PER_MINUTE;
 	IcebergDefaultSchemaPolicy default_schema_policy = IcebergDefaultSchemaPolicy::THROW;
 	IcebergIdentifierCase identifier_case = IcebergIdentifierCase::PRESERVE_CASE;
 };
@@ -49,6 +53,7 @@ public:
 	//! Parses an option every catalog type accepts into 'attach_options' and 'default_schema'. Returns false for
 	//! any other option
 	bool ParseGenericOption(const string &option_name, const Value &value);
+	static int64_t ParseStaleness(const Value &value);
 	//! Checks that DEFAULT_SCHEMA_POLICY comes with a DEFAULT_SCHEMA it can apply to
 	void VerifyDefaultSchemaPolicy() const;
 

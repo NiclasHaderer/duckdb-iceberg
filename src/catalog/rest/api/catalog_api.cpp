@@ -424,7 +424,7 @@ IcebergListSchemasRequest::IcebergListSchemasRequest(vector<string> parent) : pa
 }
 
 IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &context, IcebergRestBackend &catalog) const {
-	vector<IRCAPISchema> result;
+	IcebergListSchemasResult result;
 	string page_token = "";
 	do {
 		auto url_builder = catalog.GetBaseUrl();
@@ -463,18 +463,7 @@ IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &conte
 		}
 		auto &schemas = *list_namespaces_response.namespaces;
 		for (auto &schema : schemas) {
-			IRCAPISchema schema_result;
-			schema_result.catalog_name = catalog.GetName().GetIdentifierName();
-			schema_result.items = std::move(schema.value);
-
-			if (catalog.options.support_nested_namespaces) {
-				auto new_parent = parent;
-				new_parent.push_back(schema_result.items.back());
-				auto nested_namespaces = IcebergListSchemasRequest(std::move(new_parent)).Execute(context, catalog);
-				result.insert(result.end(), std::make_move_iterator(nested_namespaces.begin()),
-				              std::make_move_iterator(nested_namespaces.end()));
-			}
-			result.push_back(schema_result);
+			result.emplace_back(std::move(schema.value));
 		}
 
 		if (list_namespaces_response.next_page_token) {

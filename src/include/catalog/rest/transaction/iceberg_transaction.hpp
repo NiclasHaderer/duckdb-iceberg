@@ -152,8 +152,8 @@ public:
 	//! Schemas staged by this transaction. These are separate from catalog-referenced schemas so both generations stay
 	//! alive when a transaction creates a schema after referencing a stale entry with the same name.
 	IcebergPendingSchemaCreates created_schemas;
-	//! Tables referenced by this transaction that have to stay alive for the duration of the transaction.
-	unordered_map<IcebergEntryId, shared_ptr<IcebergTable>, IcebergEntryIdHash> tables;
+	//! SHOW ALL TABLES joins separate scans by OID. Keep the same entry even if another connection reloads it.
+	unordered_map<IcebergEntryId, shared_ptr<CatalogEntry>, IcebergEntryIdHash> scanned_entries;
 	//! The visible state of every resolved table in this transaction.
 	unordered_map<IcebergEntryId, IcebergTransactionTableState, IcebergEntryIdHash> current_table_data;
 	//! Declared after the schema and table states so update references are destroyed before the referenced states.
@@ -165,16 +165,15 @@ public:
 	unordered_map<IcebergEntryId, unique_ptr<ViewCatalogEntry>, IcebergEntryIdHash> views;
 	//! Keep replaced entries alive for statements already bound in this transaction.
 	vector<unique_ptr<ViewCatalogEntry>> retired_views;
-	//! Catalog view listings, keyed by schema name, with transaction-local lifetime.
-	unordered_map<string, unordered_map<string, shared_ptr<ViewCatalogEntry>>> listed_views;
 	//! views that have been deleted in this transaction, to be deleted on commit.
 	unordered_set<IcebergEntryId, IcebergEntryIdHash> deleted_views;
 
 	unordered_set<string> deleted_schemas;
 
 	bool called_list_schemas = false;
-	//! Set of schemas that this transaction has listed tables for
-	unordered_set<string> listed_schemas;
+	//! Schemas already listed in this transaction, once per REST endpoint.
+	unordered_map<string, bool> listed_table_schemas;
+	unordered_map<string, bool> listed_view_schemas;
 
 	unordered_set<string> looked_up_entries;
 	mutex lock;
