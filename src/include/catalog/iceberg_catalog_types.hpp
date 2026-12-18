@@ -13,7 +13,6 @@
 #include "duckdb/common/shared_ptr.hpp"
 #include "duckdb/common/string.hpp"
 #include "duckdb/common/types.hpp"
-#include "duckdb/common/unordered_map.hpp"
 #include "duckdb/common/vector.hpp"
 
 #include <functional>
@@ -59,12 +58,6 @@ public:
 
 public:
 	vector<string> levels;
-};
-
-struct IcebergNamespaceListing {
-	vector<IcebergNamespace> namespaces;
-	unordered_map<string, bool> children_complete;
-	bool complete = true;
 };
 
 //! A table or view in a namespace

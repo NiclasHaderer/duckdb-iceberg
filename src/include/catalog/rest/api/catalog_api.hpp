@@ -95,7 +95,7 @@ struct IcebergListTablesResult {
 	optional<ErrorData> refusal;
 };
 //! Schema listings retain already collected results if a subsequent page is refused.
-using IcebergListSchemasResult = IcebergNamespaceListing;
+using IcebergListSchemasResult = vector<IcebergNamespace>;
 //! A refused view listing is distinct from an empty listing (including a missing namespace).
 using IcebergListViewsResult = IcebergListTablesResult;
 

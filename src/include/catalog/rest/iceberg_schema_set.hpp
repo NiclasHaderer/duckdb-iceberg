@@ -40,13 +40,11 @@ public:
 	Catalog &catalog;
 
 private:
-	IcebergNamespaceListing ListNamespaces(ClientContext &context);
-	vector<shared_ptr<IcebergSchemaEntry>> ApplyListResult(vector<IcebergNamespace> &schemas,
-	                                                       const unordered_map<string, bool> &children_complete)
+	vector<IcebergNamespace> ListNamespaces(ClientContext &context);
+	vector<shared_ptr<IcebergSchemaEntry>> ApplyListResult(vector<IcebergNamespace> &schemas, bool prune)
 	    DUCKDB_REQUIRES(entry_lock);
 	mutex refresh_lock;
 	std::chrono::steady_clock::time_point refreshed_at {};
-	bool first_refresh = true;
 	idx_t namespace_changes DUCKDB_GUARDED_BY(entry_lock) = 0;
 	annotated_mutex entry_lock;
 	unordered_map<string, shared_ptr<IcebergSchemaEntry>> entries DUCKDB_GUARDED_BY(entry_lock);

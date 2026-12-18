@@ -198,11 +198,11 @@ void IcebergSchemaSet::LoadEntriesInternal(ClientContext &context) {
 	}
 	auto schemas = ListNamespaces(context);
 	// An explicit lookup can reach a namespace omitted from the listing. Keep it for the permission check.
-	ApplyListResult(schemas.namespaces, {});
+	ApplyListResult(schemas, false);
 	iceberg_transaction.called_list_schemas = true;
 }
 
-IcebergNamespaceListing IcebergSchemaSet::ListNamespaces(ClientContext &context) {
+vector<IcebergNamespace> IcebergSchemaSet::ListNamespaces(ClientContext &context) {
 	auto &ic = catalog.Cast<IcebergCatalog>();
 	// The local executor drains on scope exit. The task retains its result storage until it finishes.
 	IcebergRequestExecutor executor(context, ic.GetBackend());
@@ -212,28 +212,23 @@ IcebergNamespaceListing IcebergSchemaSet::ListNamespaces(ClientContext &context)
 		context.InterruptCheck();
 		return listing;
 	};
-	auto result = list({});
-	result.children_complete[""] = result.complete;
+	auto namespaces = list({});
 	if (ic.attach_options.support_nested_namespaces) {
-		auto &namespaces = result.namespaces;
 		for (idx_t i = 0; i < namespaces.size(); i++) {
 			auto &parent = namespaces[i];
 			if (parent.levels.empty() || !ic.ShouldListChildren(parent.ToString())) {
 				continue;
 			}
 			auto children = list(parent);
-			result.children_complete[parent.ToString()] = children.complete;
-			result.complete &= children.complete;
-			namespaces.insert(namespaces.end(), std::make_move_iterator(children.namespaces.begin()),
-			                  std::make_move_iterator(children.namespaces.end()));
+			namespaces.insert(namespaces.end(), std::make_move_iterator(children.begin()),
+			                  std::make_move_iterator(children.end()));
 		}
 	}
-	return result;
+	return namespaces;
 }
 
-vector<shared_ptr<IcebergSchemaEntry>>
-IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
-                                  const unordered_map<string, bool> &children_complete) {
+vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
+                                                                         bool prune) {
 	vector<shared_ptr<IcebergSchemaEntry>> result;
 	unordered_set<string> listed;
 	// parents first, so that a nested namespace links to the entry of its parent
@@ -249,7 +244,7 @@ IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
 		if (!catalog.Cast<IcebergCatalog>().NamespaceAllowed(name)) {
 			continue;
 		}
-		if (!children_complete.empty()) {
+		if (prune) {
 			listed.insert(name);
 		}
 		auto existing = entries.find(name);
@@ -259,23 +254,9 @@ IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
 			result.push_back(CreateEntryInternal(MakeEntryInternal(nullptr, std::move(schema.levels))));
 		}
 	}
-	if (!children_complete.empty()) {
-		auto covered = [&](const vector<string> &items) {
-			if (items.size() > 1 && !catalog.Cast<IcebergCatalog>().attach_options.support_nested_namespaces) {
-				return false;
-			}
-			// A dropped ancestor is absent from the walk. The nearest parent we did visit determines coverage.
-			for (idx_t depth = items.size(); depth > 0; --depth) {
-				auto parent = StringUtil::Join(items, depth - 1, ".", [](const string &level) { return level; });
-				auto listing = children_complete.find(parent);
-				if (listing != children_complete.end()) {
-					return listing->second;
-				}
-			}
-			return false;
-		};
+	if (prune) {
 		for (auto it = entries.begin(); it != entries.end();) {
-			if (!listed.count(it->first) && covered(it->second->namespace_items)) {
+			if (!listed.count(it->first)) {
 				it->second->tables.Invalidate();
 				namespace_oids.erase(it->first);
 				it = entries.erase(it);
@@ -317,21 +298,16 @@ bool IcebergSchemaSet::RefreshCatalogMetadataIfNeeded(ClientContext &context, bo
 		if (generation != namespace_changes) {
 			return false;
 		}
-		schemas = ApplyListResult(listing.namespaces, listing.children_complete);
+		schemas = ApplyListResult(listing, true);
 	}
 
-	bool success = listing.complete;
+	bool success = true;
 	for (auto &schema : schemas) {
 		context.InterruptCheck();
 		success &= schema->tables.Refresh(context);
 	}
 	context.InterruptCheck();
-	// Retry an incomplete initial listing on the first scan. A persistent permission error
-	// should not trigger a full catalog walk on every subsequent scan.
-	if (!first_refresh || listing.complete) {
-		refreshed_at = now;
-	}
-	first_refresh = false;
+	refreshed_at = now;
 	return success;
 }
 

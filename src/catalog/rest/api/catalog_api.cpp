@@ -447,8 +447,7 @@ IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &conte
 				// results.
 				DUCKDB_LOG_WARNING(context, "GET %s returned %s", url_builder.GetURLEncoded(),
 				                   EnumUtil::ToString(response->status));
-				// A partial listing cannot tell us which namespaces were dropped.
-				result.complete = false;
+				// return empty result if user cannot list schemas.
 				return result;
 			}
 			auto url = url_builder.GetURLEncoded();
@@ -464,7 +463,7 @@ IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &conte
 		}
 		auto &schemas = *list_namespaces_response.namespaces;
 		for (auto &schema : schemas) {
-			result.namespaces.emplace_back(std::move(schema.value));
+			result.emplace_back(std::move(schema.value));
 		}
 
 		if (list_namespaces_response.next_page_token) {

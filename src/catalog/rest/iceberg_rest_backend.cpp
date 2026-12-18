@@ -247,7 +247,7 @@ bool IcebergRestBackend::NamespaceExists(ClientContext &context, const IcebergNa
 	return IRCAPI::VerifySchemaExistence(context, *this, ns.levels);
 }
 
-IcebergNamespaceListing IcebergRestBackend::ListNamespaces(ClientContext &context, const IcebergNamespace &parent) {
+vector<IcebergNamespace> IcebergRestBackend::ListNamespaces(ClientContext &context, const IcebergNamespace &parent) {
 	return IcebergListSchemasRequest(parent.levels).Execute(context, *this);
 }
 
