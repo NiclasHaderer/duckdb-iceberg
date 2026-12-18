@@ -14,13 +14,16 @@ bool LoadTableCachePublication::TryPublish(shared_ptr<const IcebergLoadTableResp
 	return cache->TryPublish(*this, std::move(result), std::move(etag));
 }
 
-unique_ptr<LoadTableCachePublication> LoadTableResultCache::BeginLoad(const IcebergEntryId &table_id) {
+unique_ptr<LoadTableCachePublication> LoadTableResultCache::BeginLoad(const IcebergEntryId &table_id, bool publish) {
 	auto publication = unique_ptr<LoadTableCachePublication>(new LoadTableCachePublication(table_id));
 	annotated_lock_guard<annotated_mutex> guard(lock);
 	auto cached = tables.find(table_id);
 	if (cached != tables.end()) {
 		publication->cached_result = cached->second.load_table_result;
 		publication->etag = cached->second.etag;
+	}
+	if (!publish) {
+		return publication;
 	}
 	auto &pending = pending_loads[table_id];
 	pending.latest = publication.get();

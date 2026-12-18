@@ -75,7 +75,11 @@ void IcebergRestBackend::ParseOptions(IcebergAttachInput &input, IcebergRestOpti
 		} else if (lower_name == "encode_entire_prefix") {
 			attach_options.encode_entire_prefix = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "max_table_staleness") {
-			attach_options.max_table_staleness_micros = IcebergAttachInput::ParseStaleness(lower_name, argument);
+			auto micros = IcebergAttachInput::ParseStaleness(argument);
+			if (micros < 0) {
+				throw InvalidConfigurationException("'%s' cannot be negative", lower_name);
+			}
+			attach_options.max_table_staleness_micros = micros;
 		} else {
 			attach_options.options.emplace(entry);
 		}

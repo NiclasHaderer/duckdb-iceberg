@@ -55,7 +55,7 @@ public:
 	//! Parses an option every catalog type accepts into 'attach_options' and 'default_schema'. Returns false for
 	//! any other option
 	bool ParseGenericOption(const string &option_name, const Value &value);
-	static int64_t ParseStaleness(const string &name, const Value &value);
+	static int64_t ParseStaleness(const Value &value);
 	//! Checks that DEFAULT_SCHEMA_POLICY comes with a DEFAULT_SCHEMA it can apply to
 	void VerifyDefaultSchemaPolicy() const;
 

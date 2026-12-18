@@ -23,7 +23,7 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 statement ok
 ATTACH OR REPLACE '' AS my_datalake (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none', STAGE_CREATE_TABLES true,
-	NAMESPACE_SEPARATOR '.', DISABLE_MULTI_TABLE_COMMIT true, TABLE_RESOLUTION 'eager');
+	NAMESPACE_SEPARATOR '.', DISABLE_MULTI_TABLE_COMMIT true);
 
 # The native mock treats the dot in the REST path as a literal. Register the namespace reached
 # by /namespaces/default.eu so the nested SQL name can address a real second table.
@@ -86,13 +86,20 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 204
 
 statement ok
-CREATE VIEW my_datalake.default."eu.summary" AS SELECT 44 AS n;
+ATTACH '' AS eager_lake (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
+	AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none', TABLE_RESOLUTION 'eager');
+
+statement ok
+CREATE VIEW eager_lake.default."eu.summary" AS SELECT 44 AS n;
 
 query TI
 SELECT view_name, contains(sql, '44') FROM duckdb_views()
-WHERE database_name = 'my_datalake' AND view_name = 'eu.summary';
+WHERE database_name = 'eager_lake' AND view_name = 'eu.summary';
 ----
 eu.summary	true
+
+statement ok
+DETACH eager_lake;
 
 # Expiration uses the schema already resolved by the transaction, even without permission to list namespaces.
 query I
@@ -100,6 +107,9 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 	'{"method":"GET","path":"/v1/namespaces","status":403,"body":{"error":{"code":403,"message":"listing denied","type":"ForbiddenException"}}}');
 ----
 204
+
+statement ok
+CALL enable_logging('HTTP', storage='memory');
 
 statement ok
 BEGIN;
@@ -116,3 +126,8 @@ already accessed in this transaction
 
 statement ok
 ROLLBACK;
+
+query I
+SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url LIKE '%/v1/namespaces';
+----
+0

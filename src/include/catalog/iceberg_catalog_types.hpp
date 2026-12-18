@@ -13,6 +13,7 @@
 #include "duckdb/common/shared_ptr.hpp"
 #include "duckdb/common/string.hpp"
 #include "duckdb/common/types.hpp"
+#include "duckdb/common/unordered_map.hpp"
 #include "duckdb/common/vector.hpp"
 
 #include <functional>
@@ -62,6 +63,7 @@ public:
 
 struct IcebergNamespaceListing {
 	vector<IcebergNamespace> namespaces;
+	unordered_map<string, bool> children_complete;
 	bool complete = true;
 };
 

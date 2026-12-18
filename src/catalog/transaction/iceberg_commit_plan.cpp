@@ -348,7 +348,11 @@ void IcebergCommitPlan::OnTablesUpdated(ClientContext &context) {
 	transaction.CleanupExpiredSnapshotFiles(*transaction.GetAlterUpdate(), context);
 	for (auto &entry : transaction.GetAlterUpdate()->updated_tables) {
 		auto &table = entry.second.get();
-		table.schema.tables.PublishCommitted(table);
+		if (table.HasTransactionUpdates() ||
+		    std::any_of(transaction.created_tables.begin(), transaction.created_tables.end(),
+		                [&](const IcebergCreatedTableRecord &created) { return created.id == entry.first; })) {
+			table.schema.tables.PublishCommitted(table);
+		}
 	}
 }
 

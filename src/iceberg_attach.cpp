@@ -44,17 +44,11 @@ static T ParseEnumOption(const string &name, const Value &argument, const Attach
 
 } // namespace
 
-int64_t IcebergAttachInput::ParseStaleness(const string &name, const Value &value) {
+int64_t IcebergAttachInput::ParseStaleness(const Value &value) {
 	auto interval = value.DefaultCastAs(LogicalType::INTERVAL);
 	int64_t micros;
 	if (!Interval::TryGetMicro(interval.GetValue<interval_t>(), micros)) {
 		throw ConversionException("Could not get interval information from %s", interval.ToString());
-	}
-	if (name == "max_table_metadata_staleness" && micros <= 0) {
-		throw InvalidConfigurationException("MAX_TABLE_METADATA_STALENESS must be greater than zero");
-	}
-	if (micros < 0) {
-		throw InvalidConfigurationException("'%s' cannot be negative", name);
 	}
 	return micros;
 }
@@ -65,7 +59,10 @@ bool IcebergAttachInput::ParseGenericOption(const string &lower_name, const Valu
 	} else if (lower_name == "support_nested_namespaces") {
 		attach_options.support_nested_namespaces = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 	} else if (lower_name == "max_table_metadata_staleness") {
-		attach_options.max_table_metadata_staleness_micros = ParseStaleness(lower_name, argument);
+		attach_options.max_table_metadata_staleness_micros = ParseStaleness(argument);
+		if (attach_options.max_table_metadata_staleness_micros <= 0) {
+			throw InvalidConfigurationException("MAX_TABLE_METADATA_STALENESS must be greater than zero");
+		}
 	} else if (lower_name == "allowed_namespaces" || lower_name == "denied_namespaces") {
 		return true;
 	} else if (lower_name == "default_schema") {

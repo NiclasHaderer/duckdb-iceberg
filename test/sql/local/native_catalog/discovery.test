@@ -53,7 +53,7 @@ ATTACH '' AS lake (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-m
     ALLOWED_NAMESPACES ['sales'], DENIED_NAMESPACES ['sales.private']);
 
 query I
-SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url LIKE '%private%';
+SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url LIKE '%private%' OR request.url LIKE '%salesforce%';
 ----
 0
 
@@ -65,6 +65,33 @@ SELECT schema_name FROM duckdb_schemas() WHERE database_name = 'lake' ORDER BY 1
 ----
 eu
 sales
+
+statement ok
+CREATE SCHEMA my_datalake."sales.newns";
+
+statement ok
+CREATE TABLE my_datalake."sales.newns".added (n INTEGER);
+
+query I
+SHOW TABLES FROM lake."sales.newns";
+----
+added
+
+query I
+SELECT column_name FROM duckdb_columns() WHERE database_name = 'lake' AND table_name = 'added';
+----
+n
+
+statement ok
+DROP TABLE my_datalake."sales.newns".added;
+
+statement ok
+DROP SCHEMA my_datalake."sales.newns";
+
+query I
+CALL iceberg_force_refresh_metadata('lake');
+----
+true
 
 statement ok
 ATTACH '' AS nested (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
@@ -111,8 +138,80 @@ SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url LIKE '%/tables
 statement ok
 CALL disable_logging();
 
+query I
+CALL iceberg_force_refresh_metadata('shallow');
+----
+true
+
+query I
+SELECT column_name FROM information_schema.columns WHERE table_catalog = 'shallow' AND table_name = 'orders';
+----
+id
+
 statement ok
 DETACH shallow;
+
+statement error
+CALL iceberg_force_refresh_metadata(NULL);
+----
+Provide the name of an attached Iceberg catalog
+
+statement error
+CALL iceberg_force_refresh_metadata('memory');
+----
+Provide the name of an attached Iceberg catalog
+
+statement ok
+CREATE SCHEMA my_datalake."salesforce.child";
+
+statement ok
+CREATE TABLE my_datalake."salesforce.child".gone (n INTEGER);
+
+statement ok
+ATTACH '' AS partial_lake (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-mock.invalid',
+    AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none', SUPPORT_NESTED_NAMESPACES true);
+
+query I
+SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
+    '{"method":"GET","path":"/v1/namespaces?parent=sales","status":403,"body":{}}');
+----
+204
+
+statement ok
+DROP TABLE my_datalake."salesforce.child".gone;
+
+statement ok
+DROP SCHEMA my_datalake."salesforce.child";
+
+statement ok
+DROP SCHEMA my_datalake.salesforce;
+
+query I
+CALL iceberg_force_refresh_metadata('partial_lake');
+----
+false
+
+query I
+SELECT count(*) FROM duckdb_schemas()
+WHERE database_name = 'partial_lake' AND schema_name IN ('salesforce', 'child', 'salesforce.child');
+----
+0
+
+query I
+SELECT column_name FROM duckdb_columns() WHERE database_name = 'partial_lake' AND table_name = 'hidden';
+----
+id
+
+query I
+SELECT status FROM iceberg_test_catalog_request('DELETE', '/__test/response', NULL);
+----
+204
+
+statement ok
+DETACH partial_lake;
+
+statement ok
+CREATE SCHEMA my_datalake.salesforce;
 
 statement ok
 ATTACH '' AS empty_lake (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
@@ -130,6 +229,32 @@ statement error
 SELECT * FROM lake."sales.private".hidden;
 ----
 does not exist
+
+statement ok
+CALL enable_logging('HTTP', storage='memory');
+
+statement ok
+CALL truncate_duckdb_logs();
+
+foreach excluded sales.private salesforce
+
+statement error
+DROP SCHEMA lake."{excluded}";
+----
+does not exist
+
+statement ok
+DROP SCHEMA IF EXISTS lake."{excluded}";
+
+endloop
+
+query I
+SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.type = 'DELETE';
+----
+0
+
+statement ok
+CALL disable_logging();
 
 statement error
 CREATE SCHEMA lake."sales.private.another";
@@ -212,8 +337,20 @@ SELECT column_name FROM information_schema.columns WHERE table_catalog = 'lake' 
 id
 label
 
+statement ok writer
+BEGIN;
+
+statement ok writer
+SELECT * FROM lake.sales.orders;
+
 statement ok
 ALTER TABLE lake.orders ADD COLUMN committed INTEGER;
+
+statement ok writer
+INSERT INTO lake.sales.orders SELECT * FROM lake.sales.orders WHERE false;
+
+statement ok writer
+COMMIT;
 
 query I
 SELECT column_name FROM information_schema.columns WHERE table_catalog = 'lake' ORDER BY ordinal_position;
@@ -303,6 +440,50 @@ statement ok
 DROP TABLE my_datalake.sales.freshness;
 
 endloop
+
+statement ok
+ATTACH '' AS unstaged (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+    ACCESS_DELEGATION_MODE 'none', MAX_TABLE_STALENESS '1 hour', STAGE_CREATE_TABLES false);
+
+statement ok creator
+BEGIN;
+
+statement ok creator
+CREATE TABLE unstaged.sales.remove_me (n INTEGER);
+
+statement ok
+DROP TABLE IF EXISTS unstaged.sales.remove_me;
+
+query I
+SELECT status FROM iceberg_test_catalog_request('GET', '/v1/namespaces/sales/tables/remove_me', NULL);
+----
+404
+
+statement ok creator
+ROLLBACK;
+
+statement ok creator
+BEGIN;
+
+statement ok creator
+CREATE TABLE unstaged.sales.rename_me (n INTEGER);
+
+statement ok
+ALTER TABLE unstaged.sales.rename_me RENAME TO renamed;
+
+query I
+SELECT status FROM iceberg_test_catalog_request('GET', '/v1/namespaces/sales/tables/renamed', NULL);
+----
+200
+
+statement ok creator
+ROLLBACK;
+
+statement ok
+DROP TABLE unstaged.sales.renamed;
+
+statement ok
+DETACH unstaged;
 
 foreach interval 0 -1
 

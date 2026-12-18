@@ -75,6 +75,29 @@ SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'route
 id	INTEGER
 
 query I
+SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
+	json_object('method', 'DELETE', 'path', getvariable('view_path'), 'status', 204, 'body', NULL)::VARCHAR);
+----
+204
+
+statement ok
+DROP VIEW routed.parent."child west"."v+x";
+
+query II
+SELECT (SELECT count(*) FROM duckdb_views() WHERE database_name = 'routed' AND view_name = 'v+x'),
+       (SELECT count(*) FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x');
+----
+0	0
+
+statement ok
+CALL iceberg_force_refresh_metadata('routed');
+
+query I
+SELECT count(*) FROM duckdb_views() WHERE database_name = 'routed' AND view_name = 'v+x';
+----
+1
+
+query I
 SELECT * FROM script_get('/v1/team/warehouse/namespaces/parent%1Fchild%20west/views', '{"identifiers":[]}');
 ----
 204

@@ -86,13 +86,25 @@ static bool MatchesNamespace(const unordered_set<string> &names, string path) {
 	}
 }
 
-bool IcebergCatalog::NamespaceDenied(const string &name) const {
-	return MatchesNamespace(attach_options.denied_namespaces, FoldIdentifier(name));
+bool IcebergCatalog::ShouldListChildren(const string &name) const {
+	auto path = FoldIdentifier(name);
+	if (MatchesNamespace(attach_options.denied_namespaces, path)) {
+		return false;
+	}
+	auto &allowed = attach_options.allowed_namespaces;
+	if (!allowed || MatchesNamespace(*allowed, path)) {
+		return true;
+	}
+	// A hidden parent can still lead to an explicitly allowed child.
+	path += ".";
+	return std::any_of(allowed->begin(), allowed->end(),
+	                   [&](const string &child) { return StringUtil::StartsWith(child, path); });
 }
 
 bool IcebergCatalog::NamespaceAllowed(const string &name) const {
 	auto &allowed = attach_options.allowed_namespaces;
-	return !NamespaceDenied(name) && (!allowed || MatchesNamespace(*allowed, FoldIdentifier(name)));
+	auto path = FoldIdentifier(name);
+	return !MatchesNamespace(attach_options.denied_namespaces, path) && (!allowed || MatchesNamespace(*allowed, path));
 }
 
 string IcebergCatalog::GetNamespaceKey(const vector<Identifier> &schema_path, idx_t start) {

@@ -27,7 +27,7 @@ public:
 	optional_ptr<CatalogEntry> GetEntry(ClientContext &context, const EntryLookupInfo &lookup);
 	void Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
 	void ScanTables(ClientContext &context, const std::function<void(IcebergTable &)> &callback);
-	bool Refresh(ClientContext &context, bool &retry);
+	bool Refresh(ClientContext &context, bool explicit_lookup = false);
 	void Invalidate();
 	void PublishCommitted(const IcebergTable &table);
 	void SetView(const string &name, shared_ptr<ViewCatalogEntry> view);
@@ -46,8 +46,6 @@ private:
 	IcebergTableSchemaVersion &GetOrCreateDummy(IcebergTable &table_info) const DUCKDB_REQUIRES(entry_lock);
 	void LoadEntriesInternal(ClientContext &context) DUCKDB_REQUIRES(entry_lock);
 	void ApplyListResult(const vector<IcebergListedEntry> &tables) DUCKDB_REQUIRES(entry_lock);
-	shared_ptr<IcebergTable> CreateEntryInternal(const string &name, IcebergTable &&table,
-	                                             shared_ptr<IcebergTable> &old_entry) DUCKDB_REQUIRES(entry_lock);
 
 public:
 	//! Returns true if the table was filled from the cache or a successful LoadTable request.
@@ -75,7 +73,8 @@ private:
 	unordered_map<string, shared_ptr<IcebergTable>> entries DUCKDB_GUARDED_BY(entry_lock);
 	unordered_map<string, shared_ptr<ViewCatalogEntry>> listed_views DUCKDB_GUARDED_BY(entry_lock);
 	idx_t entry_changes DUCKDB_GUARDED_BY(entry_lock) = 0;
-	bool listed_tables DUCKDB_GUARDED_BY(entry_lock) = false;
+	enum class ListingState : uint8_t { UNLISTED, LISTED, INTERRUPTED };
+	ListingState listing_state DUCKDB_GUARDED_BY(entry_lock) = ListingState::UNLISTED;
 };
 
 } // namespace duckdb

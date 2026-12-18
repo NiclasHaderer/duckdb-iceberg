@@ -356,7 +356,7 @@ private:
 IcebergCatalogResult<shared_ptr<const IcebergLoadedTable>> IcebergRestBackend::LoadTable(ClientContext &context,
                                                                                          const IcebergEntryId &id) {
 	// A standalone read still revalidates the current generation, without publishing it to the cache.
-	return PrepareLoad(id)->Execute(context);
+	return IcebergRestTableLoad(*this, id, table_request_cache.BeginLoad(id, false)).Execute(context);
 }
 
 unique_ptr<IcebergTableLoad> IcebergRestBackend::PrepareLoad(IcebergEntryId id) {

@@ -166,7 +166,15 @@ TEST_CASE("An uncached table lookup runs LoadTable on the request executor", "[i
 	CHECK(missing->Execute(context).Status() == IcebergCatalogStatus::NOT_FOUND);
 }
 
-TEST_CASE("Discovery retries only a listing invalidated by a concurrent commit or interrupt", "[iceberg_cache]") {
+TEST_CASE("A standalone metadata read does not supersede a pending discovery load", "[iceberg_cache]") {
+	LoadTableCacheTest test;
+	auto pending = test.Cache().BeginLoad(test.key);
+	auto result = test.Rest().LoadTable(*test.connection.context, test.key);
+	REQUIRE(result.Ok());
+	REQUIRE(pending->TryPublish(pending->cached_result, pending->etag));
+}
+
+TEST_CASE("Discovery retries interrupted listings without looping on concurrent DDL", "[iceberg_cache]") {
 	struct ListingRequest : NoneAuthorization {
 		using NoneAuthorization::NoneAuthorization;
 
@@ -208,7 +216,7 @@ TEST_CASE("Discovery retries only a listing invalidated by a concurrent commit o
 		};
 		REQUIRE_FALSE(schemas.Refresh(context, true));
 		REQUIRE(schemas.Refresh(context, false));
-		CHECK(listing.listings == 2);
+		CHECK(listing.listings == 1);
 	}
 	SECTION("an interrupted listing does not advance the refresh time") {
 		listing.after_list = [] {
