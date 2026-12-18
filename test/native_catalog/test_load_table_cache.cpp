@@ -12,6 +12,7 @@
 #include "catalog/rest/iceberg_rest_backend.hpp"
 #include "catalog/rest/iceberg_file_credentials.hpp"
 #include "catalog/rest/transaction/iceberg_transaction.hpp"
+#include "catalog/rest/storage/authorization/none.hpp"
 #include "catalog/rest/storage/authorization/sigv4.hpp"
 #include "catalog/rest/storage/iceberg_table_secret_provider.hpp"
 #include "maintenance/orphan_scanner.hpp"
@@ -163,6 +164,59 @@ TEST_CASE("An uncached table lookup runs LoadTable on the request executor", "[i
 
 	auto missing = backend.CreateTableLoad(IcebergEntryId(IcebergNamespace({"nested", "schema"}), "missing"));
 	CHECK(missing->Execute(context).Status() == IcebergCatalogStatus::NOT_FOUND);
+}
+
+TEST_CASE("Discovery retries only a listing invalidated by a concurrent commit or interrupt", "[iceberg_cache]") {
+	struct ListingRequest : NoneAuthorization {
+		using NoneAuthorization::NoneAuthorization;
+
+		unique_ptr<HTTPResponse> Request(RequestType type, ClientContext &context, const IRCEndpointBuilder &endpoint,
+		                                 HTTPHeaders &headers, const string &data) override {
+			auto result = NoneAuthorization::Request(type, context, endpoint, headers, data);
+			if (StringUtil::EndsWith(endpoint.GetURLEncoded(), "/tables") && ++listings == 1) {
+				after_list();
+			}
+			return result;
+		}
+
+		idx_t listings = 0;
+		std::function<void()> after_list;
+	};
+
+	LoadTableCacheTest test;
+	auto &context = *test.connection.context;
+	auto &table = test.Table();
+	auto &schemas = test.Catalog().GetSchemas();
+	auto request = make_uniq<ListingRequest>(test.Catalog().GetAttached());
+	auto &listing = *request;
+	test.Rest().auth_handler = std::move(request);
+
+	SECTION("an update to a listed table leaves the listing valid") {
+		listing.after_list = [&] {
+			table.schema.tables.PublishCommitted(table);
+		};
+		REQUIRE(schemas.Refresh(context, true));
+		REQUIRE(schemas.Refresh(context, false));
+		CHECK(listing.listings == 1);
+	}
+	SECTION("a new table invalidates the in-flight listing") {
+		listing.after_list = [&] {
+			auto created = table.Copy();
+			created.name = "new_table";
+			table.schema.tables.PublishCommitted(created);
+		};
+		REQUIRE_FALSE(schemas.Refresh(context, true));
+		REQUIRE(schemas.Refresh(context, false));
+		CHECK(listing.listings == 2);
+	}
+	SECTION("an interrupted listing does not advance the refresh time") {
+		listing.after_list = [] {
+			throw InterruptException();
+		};
+		REQUIRE_THROWS(schemas.Refresh(context, true));
+		REQUIRE(schemas.Refresh(context, false));
+		CHECK(listing.listings == 2);
+	}
 }
 
 TEST_CASE("A REST lookup publishes only a successfully initialized, current generation", "[iceberg_cache]") {

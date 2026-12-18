@@ -49,6 +49,7 @@ public:
 	//! Whether or not this catalog should search a specific type with the standard priority
 	CatalogLookupBehavior CatalogTypeLookupRule(CatalogType type) const override {
 		switch (type) {
+		case CatalogType::TABLE_FUNCTION_ENTRY:
 		case CatalogType::SCALAR_FUNCTION_ENTRY:
 		case CatalogType::AGGREGATE_FUNCTION_ENTRY:
 			return CatalogLookupBehavior::NEVER_LOOKUP;
@@ -64,6 +65,7 @@ public:
 	//! Applies IDENTIFIER_CASE to a namespace or table name
 	string FoldIdentifier(const string &name) const;
 	bool NamespaceAllowed(const string &name) const;
+	bool NamespaceDenied(const string &name) const;
 	//! Applies IDENTIFIER_CASE to the schema and name parts, keeping the catalog alias as written
 	QualifiedName FoldName(const QualifiedName &name) const;
 	//! The key of a namespace in the schema set: its schema parts, from 'start' on, joined with '.'

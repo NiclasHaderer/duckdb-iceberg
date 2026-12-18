@@ -28,7 +28,6 @@ struct IcebergRestOptions {
 	bool skip_create_table_metadata_updates = false;
 	// if the catalog allows manual cleaning up of storage files.
 	bool remove_files_on_delete = true;
-	bool support_nested_namespaces = false;
 	bool encode_entire_prefix = false;
 	// in rest api spec, purge requested defaults to false.
 	bool purge_requested = false;

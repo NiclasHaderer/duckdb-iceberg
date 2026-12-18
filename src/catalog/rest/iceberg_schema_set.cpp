@@ -198,15 +198,36 @@ void IcebergSchemaSet::LoadEntriesInternal(ClientContext &context) {
 	    iceberg_transaction.called_list_schemas) {
 		return;
 	}
-	// The local executor drains on scope exit; the task retains its result storage until it finishes.
-	IcebergRequestExecutor executor(context, ic_catalog.GetBackend());
-	auto result = executor.Schedule(IcebergListNamespacesOp {IcebergNamespace()});
-	auto schemas = executor.WaitAndTakeResult(*result);
-	if (context.IsInterrupted()) {
-		throw InterruptException();
-	}
+	auto schemas = ListNamespaces(context);
 	ApplyListResult(schemas);
 	iceberg_transaction.called_list_schemas = true;
+}
+
+IcebergNamespaceListing IcebergSchemaSet::ListNamespaces(ClientContext &context) {
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	// The local executor drains on scope exit. The task retains its result storage until it finishes.
+	IcebergRequestExecutor executor(context, ic.GetBackend());
+	auto list = [&](const IcebergNamespace &parent) {
+		auto result = executor.Schedule(IcebergListNamespacesOp {parent});
+		auto listing = executor.WaitAndTakeResult(*result);
+		context.InterruptCheck();
+		return listing;
+	};
+	auto result = list({});
+	if (ic.attach_options.support_nested_namespaces) {
+		auto &namespaces = result.namespaces;
+		for (idx_t i = 0; i < namespaces.size(); i++) {
+			auto &parent = namespaces[i];
+			if (parent.levels.empty() || ic.NamespaceDenied(parent.ToString())) {
+				continue;
+			}
+			auto children = list(parent);
+			result.complete &= children.complete;
+			namespaces.insert(namespaces.end(), std::make_move_iterator(children.namespaces.begin()),
+			                  std::make_move_iterator(children.namespaces.end()));
+		}
+	}
+	return result;
 }
 
 vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(IcebergNamespaceListing &listing) {
@@ -236,7 +257,8 @@ vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(Iceberg
 	}
 	if (listing.complete) {
 		for (auto it = entries.begin(); it != entries.end();) {
-			if (!listed.count(it->first)) {
+			if (!listed.count(it->first) && (it->second->namespace_items.size() == 1 ||
+			                                 catalog.Cast<IcebergCatalog>().attach_options.support_nested_namespaces)) {
 				it->second->tables.Invalidate();
 				namespace_oids.erase(it->first);
 				it = entries.erase(it);
@@ -275,40 +297,35 @@ bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 		return *complete;
 	}
 	bool first_attempt = !complete;
-	refreshed_at = std::chrono::steady_clock::now();
+	auto refresh_start = std::chrono::steady_clock::now();
+	refreshed_at = {};
 	complete = false;
 	idx_t generation;
 	{
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
 		generation = namespace_changes;
 	}
-	IcebergNamespaceListing listing;
-	try {
-		listing = ic.GetBackend().ListNamespaces(context, {});
-	} catch (std::exception &ex) {
-		context.InterruptCheck();
-		DUCKDB_LOG_WARNING(context, "Could not list Iceberg namespaces: %s", ex.what());
-		listing.complete = false;
-	}
+	auto listing = ListNamespaces(context);
 	vector<shared_ptr<IcebergSchemaEntry>> schemas;
 	{
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
 		if (generation != namespace_changes) {
-			refreshed_at = {};
 			return false;
 		}
 		schemas = ApplyListResult(listing);
 	}
-	if (first_attempt && !listing.complete) {
-		refreshed_at = {};
-	}
+	bool retry = first_attempt && !listing.complete;
 	bool success = listing.complete;
 	for (auto &schema : schemas) {
 		context.InterruptCheck();
-		success &= schema->tables.Refresh(context);
+		success &= schema->tables.Refresh(context, retry);
 	}
-	complete = success;
-	return success;
+	context.InterruptCheck();
+	if (!retry) {
+		refreshed_at = refresh_start;
+	}
+	complete = success && !retry;
+	return *complete;
 }
 
 shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::CreateEntryInternal(shared_ptr<IcebergSchemaEntry> entry) {

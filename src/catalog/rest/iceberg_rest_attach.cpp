@@ -65,8 +65,6 @@ void IcebergRestBackend::ParseOptions(IcebergAttachInput &input, IcebergRestOpti
 			    argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "remove_files_on_delete") {
 			attach_options.remove_files_on_delete = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
-		} else if (lower_name == "support_nested_namespaces") {
-			attach_options.support_nested_namespaces = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "purge_requested") {
 			attach_options.purge_requested = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "default_table_location_from_namespace") {

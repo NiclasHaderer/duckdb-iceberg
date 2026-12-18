@@ -464,12 +464,6 @@ IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &conte
 		}
 		auto &schemas = *list_namespaces_response.namespaces;
 		for (auto &schema : schemas) {
-			if (catalog.options.support_nested_namespaces) {
-				auto nested = IcebergListSchemasRequest(schema.value).Execute(context, catalog);
-				result.complete &= nested.complete;
-				result.namespaces.insert(result.namespaces.end(), std::make_move_iterator(nested.namespaces.begin()),
-				                         std::make_move_iterator(nested.namespaces.end()));
-			}
 			result.namespaces.emplace_back(std::move(schema.value));
 		}
 

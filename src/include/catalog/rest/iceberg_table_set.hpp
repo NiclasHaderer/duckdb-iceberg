@@ -25,9 +25,9 @@ public:
 
 public:
 	optional_ptr<CatalogEntry> GetEntry(ClientContext &context, const EntryLookupInfo &lookup);
-	void Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
+	void Scan(ClientContext &context, CatalogType type, const std::function<void(CatalogEntry &)> &callback);
 	void ScanTables(ClientContext &context, const std::function<void(IcebergTable &)> &callback);
-	bool Refresh(ClientContext &context);
+	bool Refresh(ClientContext &context, bool &retry);
 	void Invalidate();
 	void PublishCommitted(const IcebergTable &table);
 	void SetView(const string &name, shared_ptr<ViewCatalogEntry> view);
@@ -55,13 +55,13 @@ public:
 
 	//! View operations
 	optional_ptr<CatalogEntry> GetViewEntry(ClientContext &context, const string &view_name);
-	void ScanViews(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
 
 public:
 	IcebergSchemaEntry &schema;
 	Catalog &catalog;
 
 private:
+	void ScanViews(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
 	const unordered_set<string> &LoadViewEntries(ClientContext &context);
 	unique_ptr<ViewCatalogEntry> LoadViewEntry(ClientContext &context, const string &name,
 	                                           IcebergLoadViewOp::Result result, bool listing);
@@ -74,7 +74,8 @@ private:
 	annotated_mutex entry_lock;
 	unordered_map<string, shared_ptr<IcebergTable>> entries DUCKDB_GUARDED_BY(entry_lock);
 	unordered_map<string, shared_ptr<ViewCatalogEntry>> listed_views DUCKDB_GUARDED_BY(entry_lock);
-	idx_t changes DUCKDB_GUARDED_BY(entry_lock) = 0;
+	idx_t table_changes DUCKDB_GUARDED_BY(entry_lock) = 0;
+	idx_t view_changes DUCKDB_GUARDED_BY(entry_lock) = 0;
 	bool listed_tables DUCKDB_GUARDED_BY(entry_lock) = false;
 };
 

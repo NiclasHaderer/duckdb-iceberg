@@ -59,6 +59,8 @@ int64_t IcebergAttachInput::ParseStaleness(const string &name, const Value &valu
 bool IcebergAttachInput::ParseGenericOption(const string &lower_name, const Value &argument) {
 	if (lower_name == "table_resolution") {
 		attach_options.table_resolution = ParseEnumOption(lower_name, argument, TABLE_RESOLUTIONS);
+	} else if (lower_name == "support_nested_namespaces") {
+		attach_options.support_nested_namespaces = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 	} else if (lower_name == "max_table_metadata_staleness") {
 		attach_options.max_table_metadata_staleness_micros = ParseStaleness(lower_name, argument);
 	} else if (lower_name == "allowed_namespaces" || lower_name == "denied_namespaces") {

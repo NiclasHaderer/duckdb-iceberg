@@ -73,21 +73,26 @@ string IcebergCatalog::FoldIdentifier(const string &name) const {
 	return name;
 }
 
-bool IcebergCatalog::NamespaceAllowed(const string &name) const {
-	auto &allowed = attach_options.allowed_namespaces;
-	bool included = !allowed;
-	auto path = FoldIdentifier(name);
+static bool MatchesNamespace(const unordered_set<string> &names, string path) {
 	while (true) {
-		if (attach_options.denied_namespaces.count(path)) {
-			return false;
+		if (names.count(path)) {
+			return true;
 		}
-		included = included || allowed->count(path);
 		auto dot = path.rfind('.');
 		if (dot == string::npos) {
-			return included;
+			return false;
 		}
 		path.resize(dot);
 	}
+}
+
+bool IcebergCatalog::NamespaceDenied(const string &name) const {
+	return MatchesNamespace(attach_options.denied_namespaces, FoldIdentifier(name));
+}
+
+bool IcebergCatalog::NamespaceAllowed(const string &name) const {
+	auto &allowed = attach_options.allowed_namespaces;
+	return !NamespaceDenied(name) && (!allowed || MatchesNamespace(*allowed, FoldIdentifier(name)));
 }
 
 string IcebergCatalog::GetNamespaceKey(const vector<Identifier> &schema_path, idx_t start) {

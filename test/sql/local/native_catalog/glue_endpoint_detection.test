@@ -35,6 +35,11 @@ SELECT * FROM mock_response('GET', '/iceberg/v1/config', 200, '{"defaults":{},"o
 204
 
 query I
+SELECT * FROM mock_response('GET', '/iceberg/v1/namespaces', 200, '{"namespaces":[]}');
+----
+204
+
+query I
 SELECT * FROM mock_response('GET', '/iceberg/v1/namespaces/glue_url_schema', 200,
 	'{"namespace":["glue_url_schema"],"properties":{}}');
 ----

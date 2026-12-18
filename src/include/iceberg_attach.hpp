@@ -37,6 +37,7 @@ enum class IcebergIdentifierCase : uint8_t { PRESERVE_CASE, LOWERCASE };
 //! belong to its backend.
 struct IcebergAttachOptions {
 	IcebergTableResolution table_resolution = IcebergTableResolution::EAGER;
+	bool support_nested_namespaces = false;
 	optional<unordered_set<string>> allowed_namespaces;
 	unordered_set<string> denied_namespaces;
 	int64_t max_table_metadata_staleness_micros = 30 * Interval::MICROS_PER_MINUTE;

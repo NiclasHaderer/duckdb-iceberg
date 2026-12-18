@@ -41,6 +41,7 @@ public:
 	Catalog &catalog;
 
 private:
+	IcebergNamespaceListing ListNamespaces(ClientContext &context);
 	vector<shared_ptr<IcebergSchemaEntry>> ApplyListResult(IcebergNamespaceListing &listing)
 	    DUCKDB_REQUIRES(entry_lock);
 	mutex refresh_lock;
