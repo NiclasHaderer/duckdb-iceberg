@@ -89,7 +89,7 @@ public:
 		return true;
 	}
 	//! Create publication state before fetching. A later fetch supersedes earlier loads for the same key.
-	unique_ptr<LoadTableCachePublication> BeginLoad(const IcebergEntryId &table_id, bool publish = true);
+	unique_ptr<LoadTableCachePublication> BeginLoad(const IcebergEntryId &table_id);
 	//! Authoritative publication (e.g. staged creation) also invalidates outstanding fetches.
 	void SetOrOverwrite(const IcebergEntryId &table_id, shared_ptr<const IcebergLoadTableResponse> load_table_result);
 

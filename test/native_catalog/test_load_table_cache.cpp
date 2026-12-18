@@ -169,8 +169,10 @@ TEST_CASE("An uncached table lookup runs LoadTable on the request executor", "[i
 TEST_CASE("A standalone metadata read does not supersede a pending discovery load", "[iceberg_cache]") {
 	LoadTableCacheTest test;
 	auto pending = test.Cache().BeginLoad(test.key);
+	test.Query("CALL truncate_duckdb_logs()");
 	auto result = test.Rest().LoadTable(*test.connection.context, test.key);
 	REQUIRE(result.Ok());
+	REQUIRE(test.LastValidator().IsNull());
 	REQUIRE(pending->TryPublish(pending->cached_result, pending->etag));
 }
 
