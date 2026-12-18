@@ -166,7 +166,7 @@ public:
 	//! Keep replaced entries alive for statements already bound in this transaction.
 	vector<unique_ptr<ViewCatalogEntry>> retired_views;
 	//! Catalog view listings, keyed by schema name, with transaction-local lifetime.
-	unordered_map<string, unordered_set<string>> listed_views;
+	unordered_map<string, unordered_map<string, shared_ptr<ViewCatalogEntry>>> listed_views;
 	//! views that have been deleted in this transaction, to be deleted on commit.
 	unordered_set<IcebergEntryId, IcebergEntryIdHash> deleted_views;
 
