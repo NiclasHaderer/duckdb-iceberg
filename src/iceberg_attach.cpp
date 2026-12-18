@@ -110,6 +110,10 @@ unique_ptr<Catalog> IcebergAttach::Attach(optional_ptr<StorageExtensionInfo> sto
 	input.client_options = NormalizeIcebergAttachOptions(info.options);
 	auto backend = make_uniq<IcebergRestBackend>(Identifier(input.name));
 	backend->Attach(input);
+	if (input.attach_options.table_resolution == IcebergTableResolution::LAZY &&
+	    input.client_options.count("max_table_metadata_staleness")) {
+		throw InvalidConfigurationException("MAX_TABLE_METADATA_STALENESS requires TABLE_RESOLUTION 'eager'");
+	}
 	auto catalog =
 	    make_uniq<IcebergCatalog>(db, options.access_mode, input.attach_options, info.path, std::move(backend));
 	catalog->SetAttachOptions(options.options);
