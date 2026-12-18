@@ -84,6 +84,11 @@ bool IcebergTableSet::ApplyLoadResult(ClientContext &context, const shared_ptr<I
 
 namespace {
 
+class ListedIcebergView : public ViewCatalogEntry {
+public:
+	using ViewCatalogEntry::ViewCatalogEntry;
+};
+
 // COPY and EXPORT request GetInfo() on the entry returned by a scan. Only transaction-local
 // placeholders can keep the context needed to resolve the definition at that point.
 class LazyIcebergViewEntry : public ViewCatalogEntry {
@@ -398,7 +403,8 @@ void IcebergTableSet::Scan(ClientContext &context, CatalogType type,
 				pinned = item.second;
 				if (entry.type == CatalogType::VIEW_ENTRY) {
 					auto cache = ic.GetBackend().GetViewCache();
-					if (!entry.Cast<ViewCatalogEntry>().query || (!eager && (!cache || !cache->Lookup(context, id)))) {
+					if (dynamic_cast<ListedIcebergView *>(&entry) ||
+					    (!eager && (!cache || !cache->Lookup(context, id)))) {
 						pinned = MakeLazyView(context, schema, item.first);
 					}
 				}
@@ -532,7 +538,7 @@ void IcebergTableSet::ApplyListResult(CatalogType type, const vector<IcebergList
 			UpdateEntry(item.name, type, TableEntry(IcebergTable::CreatePlaceholder(ic, schema, item.name)));
 		} else {
 			CreateViewInfo info(schema, Identifier(item.name));
-			UpdateEntry(item.name, type, make_shared_ptr<ViewCatalogEntry>(catalog, schema, info));
+			UpdateEntry(item.name, type, make_shared_ptr<ListedIcebergView>(catalog, schema, info));
 		}
 	}
 	// 'entries' outlives the transaction, so drop the names the listing no longer reports.

@@ -92,6 +92,16 @@ SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'eager
 __	UNKNOWN
 
 statement ok
+SELECT * FROM script_get('/v1/copy/namespaces/main/views/v',
+	replace(getvariable('copy_view'), 'SELECT 7 AS id', 'SELECT FROM'));
+CALL iceberg_force_refresh_metadata('eager_views');
+
+query T
+SELECT sql FROM duckdb_views() WHERE database_name = 'eager_views' AND view_name = 'v';
+----
+SELECT FROM
+
+statement ok
 DETACH eager_views;
 SELECT * FROM script_get('/v1/copy/namespaces/main/views/v',
 	replace(getvariable('copy_view'), '"type":"int"', '"type":"geography(OGC:CRS84, karney)"'));
