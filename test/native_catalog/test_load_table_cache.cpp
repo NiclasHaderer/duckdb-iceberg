@@ -166,7 +166,7 @@ TEST_CASE("An uncached table lookup runs LoadTable on the request executor", "[i
 	CHECK(missing->Execute(context).Status() == IcebergCatalogStatus::NOT_FOUND);
 }
 
-TEST_CASE("A standalone metadata read does not supersede a pending discovery load", "[iceberg_cache]") {
+TEST_CASE("A maintenance read lets an ongoing metadata refresh cache the table", "[iceberg_cache]") {
 	LoadTableCacheTest test;
 	auto pending = test.Cache().BeginLoad(test.key);
 	test.Query("CALL truncate_duckdb_logs()");
@@ -176,7 +176,7 @@ TEST_CASE("A standalone metadata read does not supersede a pending discovery loa
 	REQUIRE(pending->TryPublish(pending->cached_result, pending->etag));
 }
 
-TEST_CASE("Discovery retries discarded namespace listings and interrupted table listings", "[iceberg_cache]") {
+TEST_CASE("Catalog metadata refresh after concurrent DDL or interruption", "[iceberg_cache]") {
 	struct ListingRequest : NoneAuthorization {
 		using NoneAuthorization::NoneAuthorization;
 
@@ -221,7 +221,7 @@ TEST_CASE("Discovery retries discarded namespace listings and interrupted table 
 		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
 		CHECK(listing.listings == 1);
 	}
-	SECTION("a new table invalidates the in-flight listing") {
+	SECTION("CREATE TABLE invalidates a listing already in progress") {
 		listing.after_list = [&] {
 			auto created = table.Copy();
 			created.name = "new_table";

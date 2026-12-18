@@ -355,7 +355,7 @@ private:
 
 IcebergCatalogResult<shared_ptr<const IcebergLoadedTable>> IcebergRestBackend::LoadTable(ClientContext &context,
                                                                                          const IcebergEntryId &id) {
-	// Registering a standalone read with BeginLoad would supersede a pending discovery load.
+	// Calling BeginLoad here would prevent an ongoing metadata refresh from caching this table.
 	return IcebergRestTableLoad(*this, id, nullptr).Execute(context);
 }
 
@@ -371,7 +371,8 @@ void IcebergRestBackend::OnTableCreated(const IcebergEntryId &table_id, shared_p
 
 void IcebergRestBackend::OnTableChanged(const IcebergEntryId &table_id, optional_ptr<const IcebergLoadedTable> table,
                                         bool dropped) {
-	// Without MAX_TABLE_STALENESS the next load revalidates the ETag. Still cancel any pre-write publication.
+	// Without MAX_TABLE_STALENESS the next load revalidates the ETag. We still need to prevent
+	// a request started before the write from caching stale metadata.
 	table_request_cache.EvictIfCurrent(table_id,
 	                                   dropped || options.max_table_staleness_micros.IsValid() ? table : nullptr);
 }

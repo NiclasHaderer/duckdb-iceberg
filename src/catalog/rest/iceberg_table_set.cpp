@@ -131,7 +131,7 @@ bool RefreshObjects(ClientContext &context, IcebergCatalogBackend &backend, cons
 			DUCKDB_LOG_WARNING(context, "Could not resolve Iceberg object '%s': %s", item.name, ex.what());
 		}
 	}
-	// Join at the refresh boundary. Exceptions instead cancel and drain through the executor's destructor.
+	// Wait for all requests so the refresh reports any worker errors. On failure the destructor cancels the rest.
 	executor.Drain();
 	return complete;
 }
@@ -353,7 +353,7 @@ void IcebergTableSet::DropEntry(ClientContext &context, DropInfo &info, bool del
 		return;
 	}
 
-	// A transaction can resolve a table even when its load lost the race to publish to the shared listing.
+	// A transaction can see a table even if a newer request prevented it from updating the catalog metadata cache.
 	auto &transaction = IcebergTransaction::Get(context, catalog);
 	auto state = transaction.GetLatestTableState(schema.GetEntryId(table_name.GetIdentifierName()));
 	if (!state || !state->IsAlive()) {

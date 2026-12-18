@@ -193,7 +193,7 @@ WHERE request.url LIKE '%/namespaces/table_resolution/tables/tr_alpha';
 1
 
 # ---------------------------------------------------------------------------
-# Warm listings reuse the columns loaded at attach
+# Subsequent metadata queries reuse the columns loaded at attach
 # ---------------------------------------------------------------------------
 
 # Re-attach so the earlier table lookup cannot have populated the cache.

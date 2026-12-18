@@ -1,5 +1,5 @@
-# name: test/sql/local/native_catalog/discovery.test
-# description: Iceberg discovery and execution have independent freshness policies
+# name: test/sql/local/native_catalog/catalog_metadata_refresh.test
+# description: Metadata queries and table access have separate cache expiry settings
 # group: [native_catalog]
 
 require-env CATALOG_TEST_CONFIG_SETUP mock
