@@ -26,7 +26,6 @@ CREATE SECRET (
 statement ok
 ATTACH '' AS my_datalake (
     TYPE ICEBERG,
-    TABLE_RESOLUTION 'lazy',
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
     URI 'http://127.0.0.1:8181',
@@ -57,7 +56,6 @@ namespaces/default/tables/spark_written_upper_lower_bounds
 statement ok
 ATTACH OR REPLACE '' AS my_datalake (
     TYPE ICEBERG,
-    TABLE_RESOLUTION 'lazy',
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
     URI 'http://127.0.0.1:8181',
@@ -88,7 +86,6 @@ namespaces/default/tables/spark_written_upper_lower_bounds
 statement ok
 ATTACH OR REPLACE '' AS my_datalake (
     TYPE ICEBERG,
-    TABLE_RESOLUTION 'lazy',
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
     URI 'http://127.0.0.1:8181',
@@ -119,7 +116,6 @@ namespaces/default/tables/spark_written_upper_lower_bounds
 statement ok
 ATTACH OR REPLACE '' AS my_datalake (
     TYPE ICEBERG,
-    TABLE_RESOLUTION 'lazy',
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
     URI 'http://127.0.0.1:8181',
@@ -153,7 +149,6 @@ namespaces/default/tables/spark_written_upper_lower_bounds
 statement error
 ATTACH OR REPLACE '' AS my_datalake (
     TYPE ICEBERG,
-    TABLE_RESOLUTION 'lazy',
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
     URI 'http://127.0.0.1:8181',
@@ -165,7 +160,6 @@ ATTACH OR REPLACE '' AS my_datalake (
 statement error
 ATTACH OR REPLACE '' AS my_datalake (
     TYPE ICEBERG,
-    TABLE_RESOLUTION 'lazy',
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
     URI 'http://127.0.0.1:8181',

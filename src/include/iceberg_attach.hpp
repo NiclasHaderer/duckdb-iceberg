@@ -36,7 +36,7 @@ enum class IcebergIdentifierCase : uint8_t { PRESERVE_CASE, LOWERCASE };
 //! The ATTACH options every Iceberg catalog type accepts. The options of a catalog type (e.g. IcebergRestOptions)
 //! belong to its backend.
 struct IcebergAttachOptions {
-	IcebergTableResolution table_resolution = IcebergTableResolution::EAGER;
+	IcebergTableResolution table_resolution = IcebergTableResolution::LAZY;
 	bool support_nested_namespaces = false;
 	optional<unordered_set<string>> allowed_namespaces;
 	unordered_set<string> denied_namespaces;

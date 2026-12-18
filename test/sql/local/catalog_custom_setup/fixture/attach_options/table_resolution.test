@@ -77,7 +77,7 @@ statement ok
 DETACH my_datalake;
 
 # ---------------------------------------------------------------------------
-# Lazy listings leave tables unresolved
+# lazy (the default): listing a schema never loads its tables
 # ---------------------------------------------------------------------------
 
 statement ok
@@ -85,8 +85,7 @@ ATTACH '' AS my_datalake (
     TYPE ICEBERG,
     CLIENT_ID 'admin',
     CLIENT_SECRET 'password',
-    URI 'http://127.0.0.1:8181',
-    TABLE_RESOLUTION 'lazy'
+    URI 'http://127.0.0.1:8181'
 );
 
 statement ok

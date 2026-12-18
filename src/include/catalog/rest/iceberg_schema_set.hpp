@@ -41,7 +41,7 @@ public:
 
 private:
 	IcebergNamespaceListing ListNamespaces(ClientContext &context);
-	vector<shared_ptr<IcebergSchemaEntry>> ApplyListResult(IcebergNamespaceListing &listing)
+	vector<shared_ptr<IcebergSchemaEntry>> ApplyListResult(vector<IcebergNamespace> &schemas, bool prune)
 	    DUCKDB_REQUIRES(entry_lock);
 	mutex refresh_lock;
 	std::chrono::steady_clock::time_point refreshed_at {};

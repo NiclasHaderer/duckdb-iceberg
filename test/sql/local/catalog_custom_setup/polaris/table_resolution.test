@@ -78,15 +78,14 @@ statement ok
 DETACH my_datalake;
 
 # ---------------------------------------------------------------------------
-# Lazy listings leave tables unresolved
+# lazy (the default): listing a schema never loads its tables
 # ---------------------------------------------------------------------------
 
 statement ok
 ATTACH 'quickstart_catalog' AS my_datalake (
     TYPE ICEBERG,
     URI 'http://0.0.0.0:8181/api/catalog',
-    DEFAULT_REGION 'us-west-2',
-    TABLE_RESOLUTION 'lazy'
+    DEFAULT_REGION 'us-west-2'
 );
 
 statement ok

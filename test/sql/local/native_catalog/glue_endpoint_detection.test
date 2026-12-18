@@ -35,11 +35,6 @@ SELECT * FROM mock_response('GET', '/iceberg/v1/config', 200, '{"defaults":{},"o
 204
 
 query I
-SELECT * FROM mock_response('GET', '/iceberg/v1/namespaces', 200, '{"namespaces":[]}');
-----
-204
-
-query I
 SELECT * FROM mock_response('GET', '/iceberg/v1/namespaces/glue_url_schema', 200,
 	'{"namespace":["glue_url_schema"],"properties":{}}');
 ----
@@ -63,7 +58,7 @@ CALL truncate_duckdb_logs();
 
 # Authentication defaults to SigV4 and uses the URL region, not the secret's region.
 statement ok
-ATTACH ':' AS glue_url (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI '{uri}', SECRET glue_url_s3, ACCESS_DELEGATION_MODE 'none');
+ATTACH ':' AS glue_url (TYPE ICEBERG, URI '{uri}', SECRET glue_url_s3, ACCESS_DELEGATION_MODE 'none');
 
 query I
 SELECT count(*) = 1 AND bool_and(
@@ -112,7 +107,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH ':' AS glue_explicit_auth (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'https://glue.eu-west-1.amazonaws.com/iceberg',
+ATTACH ':' AS glue_explicit_auth (TYPE ICEBERG, URI 'https://glue.eu-west-1.amazonaws.com/iceberg',
 	AUTHORIZATION_TYPE 'sigv4', SECRET glue_url_s3, SIGV4_REGION 'us-west-2', SIGV4_SERVICE 'custom');
 
 query I

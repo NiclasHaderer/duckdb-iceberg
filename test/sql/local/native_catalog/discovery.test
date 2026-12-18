@@ -14,7 +14,7 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 204
 
 statement error
-ATTACH '' AS unavailable (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none');
+ATTACH '' AS unavailable (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none');
 ----
 HTTP 500
 
@@ -48,7 +48,7 @@ statement ok
 CALL enable_logging('HTTP', storage='memory');
 
 statement ok
-ATTACH '' AS lake (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+ATTACH '' AS lake (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
     ACCESS_DELEGATION_MODE 'none', SUPPORT_NESTED_NAMESPACES true, DEFAULT_SCHEMA 'sales',
     ALLOWED_NAMESPACES ['sales'], DENIED_NAMESPACES ['sales.private']);
 
@@ -81,7 +81,12 @@ DETACH nested;
 
 statement ok
 ATTACH '' AS shallow (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
-    ACCESS_DELEGATION_MODE 'none', TABLE_RESOLUTION 'lazy', MAX_TABLE_STALENESS '1 hour');
+    ACCESS_DELEGATION_MODE 'none', MAX_TABLE_STALENESS '1 hour');
+
+query I
+SELECT column_name FROM information_schema.columns WHERE table_catalog = 'shallow' AND table_name = 'orders';
+----
+__
 
 statement ok
 SELECT * FROM shallow."sales.private".hidden;
@@ -218,7 +223,7 @@ label
 committed
 
 statement ok
-ATTACH '' AS cached (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+ATTACH '' AS cached (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
     ACCESS_DELEGATION_MODE 'none', MAX_TABLE_STALENESS '1 hour', ALLOWED_NAMESPACES ['sales'], READ_ONLY);
 
 statement ok
@@ -264,7 +269,7 @@ MAX_TABLE_METADATA_STALENESS must be greater than zero
 endloop
 
 statement ok
-ATTACH '' AS immediate (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+ATTACH '' AS immediate (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
     ACCESS_DELEGATION_MODE 'none', MAX_TABLE_METADATA_STALENESS '1 millisecond', ALLOWED_NAMESPACES ['sales']);
 
 statement ok
@@ -322,7 +327,7 @@ CALL iceberg_force_refresh_metadata('immediate');
 false
 
 statement ok
-ATTACH '' AS cold (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+ATTACH '' AS cold (TYPE ICEBERG, TABLE_RESOLUTION 'eager', URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
     ACCESS_DELEGATION_MODE 'none', ALLOWED_NAMESPACES ['sales']);
 
 query TT

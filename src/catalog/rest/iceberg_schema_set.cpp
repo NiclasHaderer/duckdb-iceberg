@@ -197,7 +197,8 @@ void IcebergSchemaSet::LoadEntriesInternal(ClientContext &context) {
 		return;
 	}
 	auto schemas = ListNamespaces(context);
-	ApplyListResult(schemas);
+	// An explicit lookup can reach a namespace omitted from the listing. Keep it for the permission check.
+	ApplyListResult(schemas.namespaces, false);
 	iceberg_transaction.called_list_schemas = true;
 }
 
@@ -228,8 +229,8 @@ IcebergNamespaceListing IcebergSchemaSet::ListNamespaces(ClientContext &context)
 	return result;
 }
 
-vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(IcebergNamespaceListing &listing) {
-	auto &schemas = listing.namespaces;
+vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
+                                                                         bool prune) {
 	vector<shared_ptr<IcebergSchemaEntry>> result;
 	unordered_set<string> listed;
 	// parents first, so that a nested namespace links to the entry of its parent
@@ -245,7 +246,9 @@ vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(Iceberg
 		if (!catalog.Cast<IcebergCatalog>().NamespaceAllowed(name)) {
 			continue;
 		}
-		listed.insert(name);
+		if (prune) {
+			listed.insert(name);
+		}
 		auto existing = entries.find(name);
 		if (existing != entries.end() && existing->second->DoesExist()) {
 			result.push_back(existing->second);
@@ -253,7 +256,7 @@ vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(Iceberg
 			result.push_back(CreateEntryInternal(MakeEntryInternal(nullptr, std::move(schema.levels))));
 		}
 	}
-	if (listing.complete) {
+	if (prune) {
 		for (auto it = entries.begin(); it != entries.end();) {
 			if (!listed.count(it->first) && (it->second->namespace_items.size() == 1 ||
 			                                 catalog.Cast<IcebergCatalog>().attach_options.support_nested_namespaces)) {
@@ -294,7 +297,7 @@ bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 		if (generation != namespace_changes) {
 			return false;
 		}
-		schemas = ApplyListResult(listing);
+		schemas = ApplyListResult(listing.namespaces, listing.complete);
 	}
 	bool retry = first_refresh && !listing.complete;
 	first_refresh = false;

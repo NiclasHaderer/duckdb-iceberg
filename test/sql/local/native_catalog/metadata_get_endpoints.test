@@ -67,7 +67,7 @@ SELECT * FROM script_get('/v1/team/warehouse/namespaces/parent%1Fchild%20west/ta
 
 statement ok
 ATTACH '' AS routed (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
-	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse');
+	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse', TABLE_RESOLUTION 'eager');
 
 query TT
 SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x';

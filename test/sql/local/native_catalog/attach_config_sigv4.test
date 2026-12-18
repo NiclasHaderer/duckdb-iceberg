@@ -35,7 +35,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS signing_client (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS signing_client (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'sigv4', SECRET config_s3, SIGV4_REGION 'us-east-1', SIGV4_SERVICE 'client');
 
 query I
@@ -117,7 +117,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS signing_disabled (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS signing_disabled (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	"rest.sigv4-enabled" false, TOKEN 'client-token');
 
 query I

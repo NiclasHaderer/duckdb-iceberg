@@ -75,9 +75,6 @@ select table_schema, table_name from information_schema.tables where table_catal
 nl_child	t
 nl_child	t
 
-statement ok
-CALL iceberg_force_refresh_metadata('my_datalake');
-
 # without the option only the top-level namespaces are listed
 query II
 select schema_name, parent_schema from duckdb_schemas() where database_name = 'my_datalake' and schema_name like 'nl\_%' escape '\' order by all;
@@ -114,9 +111,6 @@ nl_child	nl_parent
 nl_child	NULL
 nl_made	nl_parent
 nl_parent	NULL
-
-statement ok
-CALL iceberg_force_refresh_metadata('nested_lake');
 
 query II
 select schema_name, parent_schema from duckdb_schemas() where database_name = 'nested_lake' and schema_name like 'nl\_%' escape '\' order by all;

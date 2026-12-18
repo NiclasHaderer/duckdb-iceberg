@@ -23,7 +23,7 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 statement ok
 ATTACH OR REPLACE '' AS my_datalake (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none', STAGE_CREATE_TABLES true,
-	NAMESPACE_SEPARATOR '.', DISABLE_MULTI_TABLE_COMMIT true);
+	NAMESPACE_SEPARATOR '.', DISABLE_MULTI_TABLE_COMMIT true, TABLE_RESOLUTION 'eager');
 
 # The native mock treats the dot in the REST path as a literal. Register the namespace reached
 # by /namespaces/default.eu so the nested SQL name can address a real second table.

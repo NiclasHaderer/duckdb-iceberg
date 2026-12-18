@@ -44,7 +44,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_default (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS config_default (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'none');
 
 query I
@@ -67,7 +67,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_client (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS config_client (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'none', PREFIX 'client/prefix', DEFAULT_SCHEMA 'parent.child',
 	NAMESPACE_SEPARATOR '%1F', ENCODE_ENTIRE_PREFIX false);
 
@@ -98,7 +98,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_override (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid/',
+ATTACH '' AS config_override (TYPE ICEBERG, URI 'http://iceberg-mock.invalid/',
 	AUTHORIZATION_TYPE 'none', PREFIX 'client', DEFAULT_SCHEMA 'absent',
 	NAMESPACE_SEPARATOR '%1F', ENCODE_ENTIRE_PREFIX false);
 
@@ -130,7 +130,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_nessie (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS config_nessie (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'none');
 
 query I
@@ -154,7 +154,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_empty (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS config_empty (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	AUTHORIZATION_TYPE 'none', PREFIX '', DEFAULT_SCHEMA '');
 
 query I
@@ -203,7 +203,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_auth (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', SECRET config_secret);
+ATTACH '' AS config_auth (TYPE ICEBERG, SECRET config_secret);
 
 query I
 SELECT request.headers['Authorization'] FROM duckdb_logs_parsed('HTTP') ORDER BY timestamp;
@@ -225,7 +225,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_auth (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', SECRET config_secret);
+ATTACH '' AS config_auth (TYPE ICEBERG, SECRET config_secret);
 
 query I
 SELECT request.headers['Authorization'] FROM duckdb_logs_parsed('HTTP') ORDER BY timestamp;
@@ -255,7 +255,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 statement ok
-ATTACH '' AS config_credential (TYPE ICEBERG, TABLE_RESOLUTION 'lazy', URI 'http://iceberg-mock.invalid',
+ATTACH '' AS config_credential (TYPE ICEBERG, URI 'http://iceberg-mock.invalid',
 	"credential" 'client:secret:with:colons', "scope" 'test-scope',
 	"oauth2-server-uri" 'http://iceberg-mock.invalid/token');
 

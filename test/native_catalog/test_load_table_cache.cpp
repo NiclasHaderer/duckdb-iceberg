@@ -186,6 +186,7 @@ TEST_CASE("Discovery retries only a listing invalidated by a concurrent commit o
 	LoadTableCacheTest test;
 	auto &context = *test.connection.context;
 	auto &table = test.Table();
+	test.Catalog().attach_options.table_resolution = IcebergTableResolution::EAGER;
 	auto &schemas = test.Catalog().GetSchemas();
 	auto request = make_uniq<ListingRequest>(test.Catalog().GetAttached());
 	auto &listing = *request;
