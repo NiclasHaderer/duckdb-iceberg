@@ -22,10 +22,6 @@ private:
 class IcebergViewEntry : public ViewCatalogEntry {
 public:
 	IcebergViewEntry(Catalog &catalog, SchemaCatalogEntry &schema, CreateViewInfo &info);
-	string ToSQL() const override {
-		// A name returned by ListViews has no query for DuckDB to render until LoadView succeeds.
-		return query ? ViewCatalogEntry::ToSQL() : string();
-	}
 	const SelectStatement &GetQuery() override;
 	void UpdateBinding(const vector<LogicalType> &types, const vector<Identifier> &names) override;
 	unique_ptr<CatalogEntry> Copy(ClientContext &context) const override;
