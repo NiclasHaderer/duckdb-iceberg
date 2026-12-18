@@ -20,7 +20,6 @@
 #include "catalog/rest/api/catalog_utils.hpp"
 #include "common/iceberg_constants.hpp"
 #include "catalog/rest/iceberg_catalog.hpp"
-#include "catalog/rest/iceberg_schema_set.hpp"
 #include "catalog/rest/iceberg_request_executor.hpp"
 #include "catalog/rest/iceberg_table_prefetch.hpp"
 #include "catalog/rest/catalog_entry/table/iceberg_table_schema_version.hpp"
@@ -157,12 +156,12 @@ bool IcebergTableSet::Refresh(ClientContext &context, bool &retry) {
 	idx_t generation;
 	{
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
-		generation = table_changes;
+		generation = entry_changes;
 		listed_tables = false;
 	}
 	auto list_tables = [&](const vector<IcebergListedEntry> &tables) {
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
-		if (generation != table_changes) {
+		if (generation != entry_changes) {
 			retry = true;
 			return false;
 		}
@@ -183,17 +182,13 @@ bool IcebergTableSet::Refresh(ClientContext &context, bool &retry) {
 	if (!backend.Capabilities().list_views || !backend.Capabilities().load_views) {
 		return success;
 	}
-	{
-		annotated_lock_guard<annotated_mutex> guard(entry_lock);
-		generation = view_changes;
-	}
 	auto list_views = [&](const vector<IcebergListedEntry> &views) {
 		unordered_set<string> listed;
 		for (auto &view : views) {
 			listed.insert(view.name);
 		}
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
-		if (generation != view_changes) {
+		if (generation != entry_changes) {
 			retry = true;
 			return false;
 		}
@@ -211,7 +206,7 @@ bool IcebergTableSet::Refresh(ClientContext &context, bool &retry) {
 		return [&, result](const string &name) {
 			auto view = LoadViewEntry(context, name, executor.WaitAndTakeResult(*result), true);
 			annotated_lock_guard<annotated_mutex> guard(entry_lock);
-			if (generation != view_changes) {
+			if (generation != entry_changes) {
 				retry = true;
 			} else if (view) {
 				listed_views[name] = std::move(view);
@@ -229,8 +224,7 @@ void IcebergTableSet::Invalidate() {
 	for (auto &entry : entries) {
 		entry.second->InvalidateCachedTable(true);
 	}
-	++table_changes;
-	++view_changes;
+	++entry_changes;
 }
 
 void IcebergTableSet::PublishCommitted(const IcebergTable &table) {
@@ -240,7 +234,7 @@ void IcebergTableSet::PublishCommitted(const IcebergTable &table) {
 	table.InvalidateCachedTable(false);
 	auto &entry = entries[table.name];
 	if (!entry) {
-		++table_changes;
+		++entry_changes;
 	}
 	entry = std::move(copy);
 }
@@ -252,7 +246,7 @@ void IcebergTableSet::SetView(const string &name, shared_ptr<ViewCatalogEntry> v
 	} else {
 		listed_views.erase(name);
 	}
-	++view_changes;
+	++entry_changes;
 }
 
 CatalogEntry &IcebergTableSet::GetScanEntry(IcebergTable &table_info) const {
@@ -290,17 +284,12 @@ IcebergTableSchemaVersion &IcebergTableSet::GetOrCreateDummy(IcebergTable &table
 	return *table_info.dummy_entry;
 }
 
-void IcebergTableSet::Scan(ClientContext &context, CatalogType type,
-                           const std::function<void(CatalogEntry &)> &callback) {
+void IcebergTableSet::Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback) {
 	auto &ic = catalog.Cast<IcebergCatalog>();
-	ic.GetSchemas().RefreshIfNeeded(context);
 	const bool eager = ic.attach_options.table_resolution == IcebergTableResolution::EAGER;
 	// duckdb_columns() requests TABLE_ENTRY for both tables and views. Lazy listings avoid loading view definitions.
-	if (type == CatalogType::VIEW_ENTRY || eager) {
+	if (eager) {
 		ScanViews(context, callback);
-		if (type == CatalogType::VIEW_ENTRY) {
-			return;
-		}
 	}
 	annotated_lock_guard<annotated_mutex> lock(entry_lock);
 	auto &transaction = IcebergTransaction::Get(context, catalog);
@@ -355,7 +344,7 @@ void IcebergTableSet::DropEntry(ClientContext &context, DropInfo &info, bool del
 		throw NotImplementedException("DROP TABLE <table_name> CASCADE is not supported for Iceberg tables currently");
 	}
 	if (delete_entry) {
-		++table_changes;
+		++entry_changes;
 		entries.erase(entry);
 		return;
 	}
@@ -373,7 +362,7 @@ void IcebergTableSet::RenameEntry(const string &name, const string &new_name, Ic
 	if (source == entries.end()) {
 		throw CatalogException("Table %s does not exist", name);
 	}
-	++table_changes;
+	++entry_changes;
 	entries.erase(source);
 	shared_ptr<IcebergTable> old_version;
 	CreateEntryInternal(new_name, std::move(new_table), old_version);

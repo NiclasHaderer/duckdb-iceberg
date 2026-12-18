@@ -50,6 +50,9 @@ int64_t IcebergAttachInput::ParseStaleness(const string &name, const Value &valu
 	if (!Interval::TryGetMicro(interval.GetValue<interval_t>(), micros)) {
 		throw ConversionException("Could not get interval information from %s", interval.ToString());
 	}
+	if (name == "max_table_metadata_staleness" && micros <= 0) {
+		throw InvalidConfigurationException("MAX_TABLE_METADATA_STALENESS must be greater than zero");
+	}
 	if (micros < 0) {
 		throw InvalidConfigurationException("'%s' cannot be negative", name);
 	}

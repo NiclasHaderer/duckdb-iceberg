@@ -3,7 +3,6 @@
 #include "duckdb/parser/parsed_data/create_schema_info.hpp"
 #include "duckdb/parser/parsed_data/drop_info.hpp"
 #include "duckdb/catalog/catalog.hpp"
-#include "duckdb/logging/logger.hpp"
 
 #include "catalog/rest/iceberg_catalog.hpp"
 #include "catalog/rest/iceberg_request_executor.hpp"
@@ -16,7 +15,6 @@ IcebergSchemaSet::IcebergSchemaSet(Catalog &catalog) : catalog(catalog) {
 
 optional_ptr<CatalogEntry> IcebergSchemaSet::GetEntry(ClientContext &context, const string &name,
                                                       OnEntryNotFound if_not_found, bool list_if_unpinned) {
-	RefreshIfNeeded(context);
 	annotated_lock_guard<annotated_mutex> l(entry_lock);
 	auto &ic_catalog = catalog.Cast<IcebergCatalog>();
 	auto &iceberg_transaction = IcebergTransaction::Get(context, catalog);
@@ -106,7 +104,7 @@ void IcebergSchemaSet::Scan(ClientContext &context, const std::function<void(Cat
 }
 
 vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::GetEntries(ClientContext &context) {
-	RefreshIfNeeded(context);
+	Refresh(context, false);
 	annotated_lock_guard<annotated_mutex> l(entry_lock);
 	auto &iceberg_transaction = IcebergTransaction::Get(context, catalog);
 	LoadEntriesInternal(context);
@@ -270,36 +268,20 @@ vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::ApplyListResult(Iceberg
 	return result;
 }
 
-void IcebergSchemaSet::RefreshIfNeeded(ClientContext &context) {
-	if (catalog.Cast<IcebergCatalog>().attach_options.table_resolution == IcebergTableResolution::LAZY) {
-		return;
-	}
-	auto &tx = IcebergTransaction::Get(context, catalog);
-	auto query = context.transaction.GetActiveQuery();
-	if (tx.discovery_query != query) {
-		Refresh(context, false);
-		tx.discovery_query = query;
-	}
-}
-
 bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 	auto &ic = catalog.Cast<IcebergCatalog>();
-	auto start = std::chrono::steady_clock::now();
 	unique_lock<mutex> refresh(refresh_lock, std::defer_lock);
 	if (force) {
 		refresh.lock();
-	} else if (!refresh.try_lock()) {
+	} else if (ic.attach_options.table_resolution == IcebergTableResolution::LAZY || !refresh.try_lock()) {
 		return true;
 	}
+	auto now = std::chrono::steady_clock::now();
 	auto interval = std::chrono::microseconds(ic.attach_options.max_table_metadata_staleness_micros);
-	if (complete && refreshed_at != std::chrono::steady_clock::time_point() &&
-	    (refreshed_at >= start || (!force && start - refreshed_at < interval))) {
-		return *complete;
+	if (!force && refreshed_at != std::chrono::steady_clock::time_point() && now - refreshed_at < interval) {
+		return true;
 	}
-	bool first_attempt = !complete;
-	auto refresh_start = std::chrono::steady_clock::now();
 	refreshed_at = {};
-	complete = false;
 	idx_t generation;
 	{
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
@@ -314,7 +296,8 @@ bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 		}
 		schemas = ApplyListResult(listing);
 	}
-	bool retry = first_attempt && !listing.complete;
+	bool retry = first_refresh && !listing.complete;
+	first_refresh = false;
 	bool success = listing.complete;
 	for (auto &schema : schemas) {
 		context.InterruptCheck();
@@ -322,10 +305,9 @@ bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 	}
 	context.InterruptCheck();
 	if (!retry) {
-		refreshed_at = refresh_start;
+		refreshed_at = now;
 	}
-	complete = success && !retry;
-	return *complete;
+	return success && !retry;
 }
 
 shared_ptr<IcebergSchemaEntry> IcebergSchemaSet::CreateEntryInternal(shared_ptr<IcebergSchemaEntry> entry) {

@@ -22,7 +22,6 @@ public:
 	optional_ptr<CatalogEntry> GetEntry(ClientContext &context, const string &name, OnEntryNotFound if_not_found,
 	                                    bool list_if_unpinned = false);
 	void Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
-	void RefreshIfNeeded(ClientContext &context);
 	bool Refresh(ClientContext &context, bool force);
 	vector<shared_ptr<IcebergSchemaEntry>> GetEntries(ClientContext &context);
 	//! Create an entry for the given namespace without adding it to the set
@@ -46,7 +45,7 @@ private:
 	    DUCKDB_REQUIRES(entry_lock);
 	mutex refresh_lock;
 	std::chrono::steady_clock::time_point refreshed_at {};
-	optional<bool> complete;
+	bool first_refresh = true;
 	idx_t namespace_changes DUCKDB_GUARDED_BY(entry_lock) = 0;
 	annotated_mutex entry_lock;
 	unordered_map<string, shared_ptr<IcebergSchemaEntry>> entries DUCKDB_GUARDED_BY(entry_lock);

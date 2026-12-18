@@ -253,15 +253,37 @@ SELECT table_name FROM information_schema.tables WHERE table_catalog = 'lake';
 ----
 new_table
 
+foreach interval 0 -1
+
+statement error
+ATTACH '' AS invalid_refresh (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
+    MAX_TABLE_METADATA_STALENESS '{interval} seconds');
+----
+MAX_TABLE_METADATA_STALENESS must be greater than zero
+
+endloop
+
 statement ok
 ATTACH '' AS immediate (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
-    ACCESS_DELEGATION_MODE 'none', MAX_TABLE_METADATA_STALENESS '0 seconds', ALLOWED_NAMESPACES ['sales']);
+    ACCESS_DELEGATION_MODE 'none', MAX_TABLE_METADATA_STALENESS '1 millisecond', ALLOWED_NAMESPACES ['sales']);
 
 statement ok
 CALL enable_logging('HTTP', storage='memory');
 
 statement ok
 CALL truncate_duckdb_logs();
+
+sleep 2 milliseconds
+
+statement ok
+SELECT id FROM immediate.sales.new_table;
+
+query II
+SELECT count(*) FILTER (WHERE request.url LIKE '%/namespaces'),
+       count(*) FILTER (WHERE request.url LIKE '%/tables/new_table')
+FROM duckdb_logs_parsed('HTTP');
+----
+0	1
 
 query I
 CALL iceberg_force_refresh_metadata('immediate');
@@ -278,6 +300,8 @@ CALL disable_logging();
 
 statement ok
 ALTER TABLE my_datalake.sales.new_table ADD COLUMN auto_refresh BIGINT;
+
+sleep 2 milliseconds
 
 query I
 SELECT column_name FROM information_schema.columns WHERE table_catalog = 'immediate' ORDER BY ordinal_position;
