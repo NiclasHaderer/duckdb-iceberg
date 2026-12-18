@@ -388,6 +388,27 @@ statement ok
 DROP TABLE unstaged.sales.renamed;
 
 statement ok
+SELECT * FROM unstaged.sales.new_table;
+
+statement ok
+SET VARIABLE before_insert = (SELECT table_oid FROM duckdb_tables()
+    WHERE database_name = 'unstaged' AND table_name = 'new_table');
+
+statement ok
+INSERT INTO unstaged.sales.new_table VALUES (42);
+
+query I
+SELECT table_oid = getvariable('before_insert') FROM duckdb_tables()
+WHERE database_name = 'unstaged' AND table_name = 'new_table';
+----
+true
+
+query I
+SELECT id FROM unstaged.sales.new_table;
+----
+42
+
+statement ok
 DETACH unstaged;
 
 foreach interval 0 -1

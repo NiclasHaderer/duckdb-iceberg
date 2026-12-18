@@ -13,6 +13,7 @@
 #include "duckdb/common/unique_ptr.hpp"
 
 #include "catalog/iceberg_catalog_types.hpp"
+#include "catalog/iceberg_load_cache.hpp"
 
 namespace duckdb {
 
@@ -158,6 +159,9 @@ public:
 	//! Prepares a lookup for the caller or a worker. A backend without a cache only implements LoadTable.
 	unique_ptr<IcebergTableLoad> CreateTableLoad(IcebergEntryId id);
 	virtual optional_ptr<IcebergTableCache> GetTableCache() {
+		return nullptr;
+	}
+	virtual optional_ptr<LoadViewResultCache> GetViewCache() {
 		return nullptr;
 	}
 	virtual IcebergCatalogResult<shared_ptr<const IcebergLoadedView>> LoadView(ClientContext &context,

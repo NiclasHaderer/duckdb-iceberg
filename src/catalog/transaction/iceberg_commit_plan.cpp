@@ -348,10 +348,17 @@ void IcebergCommitPlan::OnTablesUpdated(ClientContext &context) {
 	transaction.CleanupExpiredSnapshotFiles(*transaction.GetAlterUpdate(), context);
 	for (auto &entry : transaction.GetAlterUpdate()->updated_tables) {
 		auto &table = entry.second.get();
-		if (table.HasTransactionUpdates() ||
+		const auto &data = table.transaction_data;
+		const bool definition_changed =
+		    data && (data->has_assert_create || data->initial_schema_id != table.GetMetadata().GetCurrentSchemaId() ||
+		             data->HasUpdate(IcebergTableUpdateType::SET_PROPERTIES) ||
+		             data->HasUpdate(IcebergTableUpdateType::REMOVE_PROPERTIES));
+		if (definition_changed ||
 		    std::any_of(transaction.created_tables.begin(), transaction.created_tables.end(),
 		                [&](const IcebergCreatedTableRecord &created) { return created.id == entry.first; })) {
 			table.schema.tables.PublishCommitted(table);
+		} else if (table.HasTransactionUpdates()) {
+			table.InvalidateCachedTable(false);
 		}
 	}
 }

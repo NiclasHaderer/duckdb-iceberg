@@ -18,7 +18,8 @@
 namespace duckdb {
 
 IcebergRestBackend::IcebergRestBackend(const Identifier &catalog_name)
-    : IcebergCatalogBackend(TYPE), catalog_name(catalog_name), version("v1"), table_request_cache(options) {
+    : IcebergCatalogBackend(TYPE), catalog_name(catalog_name), version("v1"), table_request_cache(options),
+      view_request_cache(options.max_table_staleness_micros) {
 }
 
 IcebergRestBackend::~IcebergRestBackend() {
@@ -292,14 +293,7 @@ IcebergRestBackend::ListEntries(ClientContext &context, const IcebergNamespace &
 
 shared_ptr<const IcebergLoadedTable> IcebergRestBackend::GetCachedTable(ClientContext &context,
                                                                         const IcebergEntryId &table_id) {
-	// Only check cache if MAX_TABLE_STALENESS option is set
-	if (!options.max_table_staleness_micros.IsValid()) {
-		return nullptr;
-	}
-	shared_ptr<const IcebergLoadedTable> result;
-	table_request_cache.Get(context, table_id,
-	                        [&](shared_ptr<const IcebergLoadTableResponse> cached) { result = std::move(cached); });
-	return result;
+	return table_request_cache.Lookup(context, table_id);
 }
 
 namespace {

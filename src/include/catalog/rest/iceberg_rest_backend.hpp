@@ -28,8 +28,8 @@ class IcebergCatalog;
 struct IcebergAttachInput;
 
 //! A catalog backend that speaks the Iceberg REST protocol. It owns everything about the server: the authorization,
-//! the base URL and prefix, the endpoints and properties the server advertised in /v1/config, and the LoadTable
-//! responses it returned (the MAX_TABLE_STALENESS cache and their ETags).
+//! the base URL and prefix, the endpoints and properties the server advertised in /v1/config, and the cached
+//! LoadTable and LoadView responses, including ETags for tables.
 class IcebergRestBackend : public IcebergCatalogBackend,
                            public IcebergTableCache,
                            public IcebergCredentialVending,
@@ -68,6 +68,9 @@ public:
 	                                                                     const IcebergEntryId &id) override;
 	optional_ptr<IcebergTableCache> GetTableCache() override {
 		return this;
+	}
+	optional_ptr<LoadViewResultCache> GetViewCache() override {
+		return &view_request_cache;
 	}
 	IcebergCatalogResult<shared_ptr<const IcebergLoadedView>> LoadView(ClientContext &context,
 	                                                                   const IcebergEntryId &id) override;
@@ -163,6 +166,7 @@ public:
 	case_insensitive_map_t<string> catalog_properties;
 	unordered_set<string> supported_urls;
 	LoadTableResultCache table_request_cache;
+	LoadViewResultCache view_request_cache;
 
 private:
 	void AddDefaultSupportedEndpoints();

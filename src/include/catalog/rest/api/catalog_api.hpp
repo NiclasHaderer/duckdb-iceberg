@@ -10,6 +10,7 @@
 #include "duckdb/parser/parsed_data/create_secret_info.hpp"
 
 #include "catalog/iceberg_catalog_types.hpp"
+#include "catalog/iceberg_load_cache.hpp"
 #include "catalog/rest/api/url_utils.hpp"
 #include "iceberg_attach.hpp"
 #include "rest_catalog/objects/list.hpp"
@@ -20,7 +21,6 @@ namespace duckdb {
 class IcebergCatalog;
 class IcebergSchemaEntry;
 class IcebergRestBackend;
-class LoadTableCachePublication;
 class IcebergLoadTableResponse;
 struct IcebergCreateTableRequest;
 

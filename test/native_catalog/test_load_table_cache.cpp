@@ -166,6 +166,15 @@ TEST_CASE("An uncached table lookup runs LoadTable on the request executor", "[i
 	CHECK(missing->Execute(context).Status() == IcebergCatalogStatus::NOT_FOUND);
 }
 
+TEST_CASE("View loads release the response when reuse is disabled", "[iceberg_cache]") {
+	auto staleness = GENERATE(optional_idx(), optional_idx(0));
+	LoadViewResultCache cache(staleness);
+	auto view = make_shared_ptr<const IcebergLoadedView>();
+	weak_ptr<const IcebergLoadedView> lifetime(view);
+	REQUIRE(cache.BeginLoad({IcebergNamespace({"default"}), "v"})->TryPublish(std::move(view)));
+	CHECK(lifetime.expired());
+}
+
 TEST_CASE("A maintenance read lets an ongoing metadata refresh cache the table", "[iceberg_cache]") {
 	LoadTableCacheTest test;
 	auto pending = test.Cache().BeginLoad(test.key);
@@ -332,10 +341,7 @@ TEST_CASE("LoadTable publishes and evicts dotted identifiers independently", "[i
 	REQUIRE(load->TryPublish(first, "\"A\""));
 	REQUIRE(other_load->TryPublish(second, "\"B\""));
 	auto lookup = [&](const IcebergEntryId &key) {
-		shared_ptr<const IcebergLoadTableResponse> response;
-		cache.Get(context, key,
-		          [&](shared_ptr<const IcebergLoadTableResponse> cached) { response = std::move(cached); });
-		return response;
+		return cache.Lookup(context, key);
 	};
 	REQUIRE(lookup(table_key) == first);
 	REQUIRE(lookup(other_key) == second);
@@ -534,10 +540,9 @@ TEST_CASE("Staleness reads and table copies share metadata until a writer detach
 	auto publication = test.Cache().BeginLoad(test.key);
 	REQUIRE(publication->TryPublish(publication->cached_result, publication->etag));
 	auto reader = IcebergTable::CreatePlaceholder(test.Catalog(), table.schema, table.name);
-	REQUIRE(
-	    test.Cache().Get(*test.connection.context, test.key, [&](shared_ptr<const IcebergLoadTableResponse> response) {
-		    reader->InitializeFromCatalogResponse(*test.connection.context, std::move(response));
-	    }));
+	auto cached = test.Cache().Lookup(*test.connection.context, test.key);
+	REQUIRE(cached);
+	reader->InitializeFromCatalogResponse(*test.connection.context, std::move(cached));
 	REQUIRE(reader->GetMetadataOwner() == parsed);
 
 	auto &writable = copy.GetMetadataMutable();
