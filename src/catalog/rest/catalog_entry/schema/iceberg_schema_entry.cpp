@@ -1282,11 +1282,7 @@ void IcebergSchemaEntry::Scan(ClientContext &context, CatalogType type,
 	if (!CatalogTypeIsSupported(type)) {
 		return;
 	}
-	if (type == CatalogType::VIEW_ENTRY) {
-		GetCatalogSet(type).ScanViews(context, callback);
-		return;
-	}
-	GetCatalogSet(type).Scan(context, callback);
+	GetCatalogSet(type).Scan(context, type, callback);
 }
 void IcebergSchemaEntry::Scan(CatalogType type, const std::function<void(CatalogEntry &)> &callback) {
 	throw NotImplementedException("Scan without context not supported");

@@ -25,7 +25,7 @@ public:
 
 public:
 	optional_ptr<CatalogEntry> GetEntry(ClientContext &context, const EntryLookupInfo &lookup);
-	void Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
+	void Scan(ClientContext &context, CatalogType type, const std::function<void(CatalogEntry &)> &callback);
 	void ScanTables(ClientContext &context, const std::function<void(IcebergTable &)> &callback);
 	void DropEntry(ClientContext &context, DropInfo &info, bool delete_entry);
 	void RenameEntry(const string &name, const string &new_name, IcebergTable &&new_table);
@@ -55,17 +55,15 @@ public:
 
 	//! View operations
 	optional_ptr<CatalogEntry> GetViewEntry(ClientContext &context, const string &view_name);
-	void ScanViews(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
 
 public:
 	IcebergSchemaEntry &schema;
 	Catalog &catalog;
 
 private:
-	const unordered_set<string> &LoadViewEntries(ClientContext &context);
+	void ScanViews(ClientContext &context, bool views_only, const std::function<void(CatalogEntry &)> &callback);
 	//! True when transaction-local state decides the lookup, including a deleted view with a null entry.
 	bool TryGetLocalViewEntry(ClientContext &context, const string &view_name, optional_ptr<CatalogEntry> &entry);
-	const unordered_set<string> &ApplyViewListResult(ClientContext &context, vector<IcebergListedEntry> views);
 	optional_ptr<CatalogEntry> ApplyViewLoadResult(ClientContext &context, const string &view_name,
 	                                               IcebergLoadViewOp::Result result);
 

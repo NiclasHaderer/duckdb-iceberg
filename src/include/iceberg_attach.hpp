@@ -17,10 +17,8 @@ enum class IcebergAuthorizationType : uint8_t { OAUTH2, SIGV4, NONE, INVALID };
 
 enum class IRCAccessDelegationMode : uint8_t { NONE, VENDED_CREDENTIALS };
 
-//! Whether listing the tables of a schema also resolves their columns.
-//! LAZY surfaces a placeholder entry per table and only loads a table when it is actually referenced.
-//! EAGER issues a LoadTable request for every listed table, so 'SHOW ALL TABLES' and
-//! 'information_schema.columns' report real columns, at the cost of one request per table.
+//! LAZY lists table and view names with a placeholder column until a lookup loads them.
+//! EAGER loads the columns while listing, at the cost of one request per table or view.
 enum class IcebergTableResolution : uint8_t { LAZY, EAGER };
 
 //! How ATTACH treats the namespace named by DEFAULT_SCHEMA:
