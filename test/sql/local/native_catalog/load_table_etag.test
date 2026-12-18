@@ -97,6 +97,9 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 ----
 204
 
+statement ok
+CALL iceberg_force_refresh_metadata('my_datalake');
+
 query I
 SELECT count(*) FROM duckdb_columns() WHERE database_name = 'my_datalake' AND table_name = 'etag_table';
 ----
@@ -110,6 +113,9 @@ SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
 
 statement ok
 CALL truncate_duckdb_logs();
+
+statement ok
+CALL iceberg_force_refresh_metadata('my_datalake');
 
 query I
 SELECT column_name FROM duckdb_columns() WHERE database_name = 'my_datalake' AND table_name = 'etag_table';

@@ -46,6 +46,9 @@ select "schema", name from (show all tables) where database = 'nested_lake' and 
 nw_child	t
 nw_child	t
 
+statement ok
+CALL iceberg_force_refresh_metadata('my_datalake');
+
 # without it the listing stops at the top level
 query TT
 select "schema", name from (show all tables) where database = 'my_datalake' and "schema" like 'nw\_%' escape '\' order by all;

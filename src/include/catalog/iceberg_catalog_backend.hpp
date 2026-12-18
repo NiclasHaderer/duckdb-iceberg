@@ -141,7 +141,7 @@ public:
 	virtual void CreateNamespace(ClientContext &context, const IcebergNamespace &ns) = 0;
 	//! Lists the namespaces under 'parent' (all levels, if the backend lists nested namespaces). A refused listing
 	//! returns the namespaces listed so far
-	virtual vector<IcebergNamespace> ListNamespaces(ClientContext &context, const IcebergNamespace &parent) = 0;
+	virtual IcebergNamespaceListing ListNamespaces(ClientContext &context, const IcebergNamespace &parent) = 0;
 	virtual IcebergCatalogResult<case_insensitive_map_t<string>>
 	LoadNamespaceProperties(ClientContext &context, const IcebergNamespace &ns) = 0;
 
@@ -227,7 +227,7 @@ private:
 // Backend calls the IcebergRequestExecutor runs on its workers. Each owns its inputs.
 //===--------------------------------------------------------------------===//
 struct IcebergListNamespacesOp {
-	using Result = vector<IcebergNamespace>;
+	using Result = IcebergNamespaceListing;
 	IcebergNamespace parent;
 	Result Execute(ClientContext &context, IcebergCatalogBackend &backend) const {
 		return backend.ListNamespaces(context, parent);

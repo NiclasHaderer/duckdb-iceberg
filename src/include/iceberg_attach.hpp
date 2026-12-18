@@ -19,7 +19,7 @@ enum class IRCAccessDelegationMode : uint8_t { NONE, VENDED_CREDENTIALS };
 
 //! Whether listing the tables of a schema also resolves their columns.
 //! LAZY surfaces a placeholder entry per table and only loads a table when it is actually referenced.
-//! EAGER issues a LoadTable request for every listed table, so 'SHOW ALL TABLES' and
+//! EAGER issues a LoadTable request for every listed table at attach and refresh, so 'SHOW ALL TABLES' and
 //! 'information_schema.columns' report real columns, at the cost of one request per table.
 enum class IcebergTableResolution : uint8_t { LAZY, EAGER };
 
@@ -36,7 +36,10 @@ enum class IcebergIdentifierCase : uint8_t { PRESERVE_CASE, LOWERCASE };
 //! The ATTACH options every Iceberg catalog type accepts. The options of a catalog type (e.g. IcebergRestOptions)
 //! belong to its backend.
 struct IcebergAttachOptions {
-	IcebergTableResolution table_resolution = IcebergTableResolution::LAZY;
+	IcebergTableResolution table_resolution = IcebergTableResolution::EAGER;
+	optional<unordered_set<string>> allowed_namespaces;
+	unordered_set<string> denied_namespaces;
+	int64_t max_table_metadata_staleness_micros = 30 * Interval::MICROS_PER_MINUTE;
 	IcebergDefaultSchemaPolicy default_schema_policy = IcebergDefaultSchemaPolicy::THROW;
 	IcebergIdentifierCase identifier_case = IcebergIdentifierCase::PRESERVE_CASE;
 };
@@ -51,6 +54,7 @@ public:
 	//! Parses an option every catalog type accepts into 'attach_options' and 'default_schema'. Returns false for
 	//! any other option
 	bool ParseGenericOption(const string &option_name, const Value &value);
+	static int64_t ParseStaleness(const string &name, const Value &value);
 	//! Checks that DEFAULT_SCHEMA_POLICY comes with a DEFAULT_SCHEMA it can apply to
 	void VerifyDefaultSchemaPolicy() const;
 

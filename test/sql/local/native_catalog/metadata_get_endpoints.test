@@ -28,7 +28,8 @@ SET VARIABLE view_path = '/v1/team/warehouse/namespaces/parent%1Fchild%20west/vi
 
 query I
 SELECT * FROM script_get('/v1/config', '{"defaults":{},"overrides":{},"endpoints":[
-	"GET /v1/{prefix}/namespaces/{namespace}/tables/{table}","GET /v1/{prefix}/namespaces/{namespace}/views/{view}"]}');
+	"GET /v1/{prefix}/namespaces/{namespace}/tables/{table}","GET /v1/{prefix}/namespaces/{namespace}/views",
+	"GET /v1/{prefix}/namespaces/{namespace}/views/{view}"]}');
 ----
 204
 
@@ -48,9 +49,25 @@ SELECT * FROM script_get(getvariable('view_path'), '{
 ----
 204
 
+query I
+SELECT * FROM script_get('/v1/team/warehouse/namespaces', '{"namespaces":[["parent","child west"]]}');
+----
+204
+
+query I
+SELECT * FROM script_get('/v1/team/warehouse/namespaces/parent%1Fchild%20west/views',
+	'{"identifiers":[{"namespace":["parent","child west"],"name":"v+x"}]}');
+----
+204
+
 statement ok
 ATTACH '' AS routed (TYPE ICEBERG, URI 'http://iceberg-mock.invalid', AUTHORIZATION_TYPE 'none',
 	ACCESS_DELEGATION_MODE 'none', PREFIX 'team/warehouse');
+
+query TT
+SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = 'routed' AND table_name = 'v+x';
+----
+id	INTEGER
 
 # Prime the regular loader's ETag cache before the diagnostic binds the table in a new transaction.
 query I

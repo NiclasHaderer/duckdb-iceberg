@@ -38,6 +38,12 @@ IcebergCatalog::~IcebergCatalog() = default;
 void IcebergCatalog::Initialize(bool load_builtin) {
 }
 
+void IcebergCatalog::FinalizeLoad(optional_ptr<ClientContext> context) {
+	if (context && attach_options.table_resolution == IcebergTableResolution::EAGER) {
+		schemas.Refresh(*context, true);
+	}
+}
+
 void IcebergCatalog::ScanSchemas(ClientContext &context, std::function<void(SchemaCatalogEntry &)> callback) {
 	schemas.Scan(context, [&](CatalogEntry &schema) { callback(schema.Cast<IcebergSchemaEntry>()); });
 }
@@ -65,6 +71,23 @@ string IcebergCatalog::FoldIdentifier(const string &name) const {
 		return StringUtil::Lower(name);
 	}
 	return name;
+}
+
+bool IcebergCatalog::NamespaceAllowed(const string &name) const {
+	auto &allowed = attach_options.allowed_namespaces;
+	bool included = !allowed;
+	auto path = FoldIdentifier(name);
+	while (true) {
+		if (attach_options.denied_namespaces.count(path)) {
+			return false;
+		}
+		included = included || allowed->count(path);
+		auto dot = path.rfind('.');
+		if (dot == string::npos) {
+			return included;
+		}
+		path.resize(dot);
+	}
 }
 
 string IcebergCatalog::GetNamespaceKey(const vector<Identifier> &schema_path, idx_t start) {
@@ -105,6 +128,9 @@ optional_ptr<CatalogEntry> IcebergCatalog::CreateSchema(CatalogTransaction trans
 	auto schema_path = info.ParentSchemas();
 	schema_path.push_back(info.SchemaName());
 	auto schema_name = GetNamespaceKey(schema_path);
+	if (!NamespaceAllowed(schema_name)) {
+		throw CatalogException("Choose a namespace included by this Iceberg attachment");
+	}
 	auto created_schema = iceberg_transaction.created_schemas.CheckPending(schema_name, info.on_conflict);
 	if (created_schema) {
 		return created_schema.get();
@@ -151,8 +177,9 @@ void IcebergCatalog::DropSchema(ClientContext &context, DropInfo &info) {
 	auto &iceberg_transaction = IcebergTransaction::Get(context, *this);
 	auto &path = info.GetQualifiedName().Path();
 	auto schema_name = GetNamespaceKey(path, path.size() > 1 ? 1 : 0);
-	bool schema_exists = iceberg_transaction.created_schemas.Contains(schema_name) ||
-	                     GetBackend().NamespaceExists(context, GetBackend().ParseNamespace(schema_name));
+	bool schema_exists = NamespaceAllowed(schema_name) &&
+	                     (iceberg_transaction.created_schemas.Contains(schema_name) ||
+	                      GetBackend().NamespaceExists(context, GetBackend().ParseNamespace(schema_name)));
 
 	if (!schema_exists) {
 		if (info.if_not_found == OnEntryNotFound::RETURN_NULL) {

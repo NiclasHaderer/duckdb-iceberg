@@ -153,7 +153,9 @@ public:
 	//! alive when a transaction creates a schema after referencing a stale entry with the same name.
 	IcebergPendingSchemaCreates created_schemas;
 	//! Tables referenced by this transaction that have to stay alive for the duration of the transaction.
-	unordered_map<IcebergEntryId, shared_ptr<IcebergTable>, IcebergEntryIdHash> tables;
+	reference_map_t<IcebergTable, shared_ptr<IcebergTable>> scanned_tables;
+	reference_map_t<ViewCatalogEntry, shared_ptr<ViewCatalogEntry>> scanned_views;
+	optional_idx discovery_query;
 	//! The visible state of every resolved table in this transaction.
 	unordered_map<IcebergEntryId, IcebergTransactionTableState, IcebergEntryIdHash> current_table_data;
 	//! Declared after the schema and table states so update references are destroyed before the referenced states.

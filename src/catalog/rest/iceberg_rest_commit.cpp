@@ -82,6 +82,7 @@ void IcebergRestCommit::CommitTables() {
 		return;
 	case IcebergTableChangeKind::UPDATE:
 		CommitTableUpdates();
+		plan.OnTablesUpdated(context);
 		return;
 	case IcebergTableChangeKind::DROP: {
 		auto table = plan.DroppedTable();
@@ -121,7 +122,6 @@ void IcebergRestCommit::CommitTableUpdates() {
 	IcebergCommitRetryLoop::Run(context, plan, [&](IcebergStagedCommit &staged) {
 		return multi_table ? PublishTransaction(staged) : PublishTable(staged);
 	});
-	plan.OnTablesUpdated(context);
 }
 
 //! The categorized error of a failed commit request, raising the HTTPException CommitResult::Throw raises

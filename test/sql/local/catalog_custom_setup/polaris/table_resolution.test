@@ -78,14 +78,15 @@ statement ok
 DETACH my_datalake;
 
 # ---------------------------------------------------------------------------
-# lazy (the default): listing a schema never loads its tables
+# Lazy listings leave tables unresolved
 # ---------------------------------------------------------------------------
 
 statement ok
 ATTACH 'quickstart_catalog' AS my_datalake (
     TYPE ICEBERG,
     URI 'http://0.0.0.0:8181/api/catalog',
-    DEFAULT_REGION 'us-west-2'
+    DEFAULT_REGION 'us-west-2',
+    TABLE_RESOLUTION 'lazy'
 );
 
 statement ok
@@ -124,7 +125,7 @@ statement ok
 CALL truncate_duckdb_logs();
 
 # ---------------------------------------------------------------------------
-# eager: listing a schema resolves the columns of every table it lists
+# Eager attachment resolves every listed table
 # ---------------------------------------------------------------------------
 
 statement ok
@@ -175,10 +176,10 @@ WHERE request.url LIKE '%/namespaces/table_resolution/tables/tr_alpha'
 1
 
 # ---------------------------------------------------------------------------
-# eager: a table is resolved once per transaction, however many listings run
+# Warm listings reuse the columns loaded at attach
 # ---------------------------------------------------------------------------
 
-# re-attach so that nothing has been resolved yet
+# Re-attach so the earlier table lookup cannot have populated the cache.
 statement ok
 DETACH my_datalake;
 
@@ -209,7 +210,7 @@ COMMIT;
 query I
 SELECT count(*) FROM duckdb_logs_parsed('HTTP') WHERE request.url LIKE '%table_resolution/tables/tr_%';
 ----
-3
+0
 
 # ---------------------------------------------------------------------------
 # cleanup

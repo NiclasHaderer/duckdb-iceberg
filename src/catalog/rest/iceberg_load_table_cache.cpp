@@ -55,7 +55,11 @@ bool LoadTableResultCache::TryPublish(LoadTableCachePublication &publication,
 	if (it == pending_loads.end() || it->second.latest.get() != &publication) {
 		return false;
 	}
-	Store(publication.table_id, std::move(result), std::move(etag));
+	if (result) {
+		Store(publication.table_id, std::move(result), std::move(etag));
+	} else {
+		tables.erase(publication.table_id);
+	}
 	it->second.latest = nullptr;
 	return true;
 }

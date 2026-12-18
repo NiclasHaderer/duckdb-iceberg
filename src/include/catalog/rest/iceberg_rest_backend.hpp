@@ -58,7 +58,7 @@ public:
 
 	bool NamespaceExists(ClientContext &context, const IcebergNamespace &ns) override;
 	void CreateNamespace(ClientContext &context, const IcebergNamespace &ns) override;
-	vector<IcebergNamespace> ListNamespaces(ClientContext &context, const IcebergNamespace &parent) override;
+	IcebergNamespaceListing ListNamespaces(ClientContext &context, const IcebergNamespace &parent) override;
 	IcebergCatalogResult<case_insensitive_map_t<string>> LoadNamespaceProperties(ClientContext &context,
 	                                                                             const IcebergNamespace &ns) override;
 

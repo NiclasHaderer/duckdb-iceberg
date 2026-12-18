@@ -9,6 +9,7 @@
 #include "duckdb/parser/parsed_data/create_table_info.hpp"
 #include "duckdb/parser/parsed_data/create_secret_info.hpp"
 
+#include "catalog/iceberg_catalog_types.hpp"
 #include "catalog/rest/api/url_utils.hpp"
 #include "iceberg_attach.hpp"
 #include "rest_catalog/objects/list.hpp"
@@ -22,12 +23,6 @@ class IcebergRestBackend;
 class LoadTableCachePublication;
 class IcebergLoadTableResponse;
 struct IcebergCreateTableRequest;
-
-struct IRCAPISchema {
-	//! The (potentially multiple) levels that the namespace is made up of
-	vector<string> items;
-	string catalog_name;
-};
 
 struct IRCAPICredentials {
 	vector<rest_api_objects::StorageCredential> storage_credentials;
@@ -100,7 +95,7 @@ struct IcebergListTablesResult {
 	optional<ErrorData> refusal;
 };
 //! Schema listings retain already collected results if a subsequent page is refused.
-using IcebergListSchemasResult = vector<IRCAPISchema>;
+using IcebergListSchemasResult = IcebergNamespaceListing;
 //! A refused view listing is distinct from an empty listing (including a missing namespace).
 using IcebergListViewsResult = IcebergListTablesResult;
 

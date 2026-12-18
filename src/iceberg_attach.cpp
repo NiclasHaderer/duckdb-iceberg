@@ -44,9 +44,25 @@ static T ParseEnumOption(const string &name, const Value &argument, const Attach
 
 } // namespace
 
+int64_t IcebergAttachInput::ParseStaleness(const string &name, const Value &value) {
+	auto interval = value.DefaultCastAs(LogicalType::INTERVAL);
+	int64_t micros;
+	if (!Interval::TryGetMicro(interval.GetValue<interval_t>(), micros)) {
+		throw ConversionException("Could not get interval information from %s", interval.ToString());
+	}
+	if (micros < 0) {
+		throw InvalidConfigurationException("'%s' cannot be negative", name);
+	}
+	return micros;
+}
+
 bool IcebergAttachInput::ParseGenericOption(const string &lower_name, const Value &argument) {
 	if (lower_name == "table_resolution") {
 		attach_options.table_resolution = ParseEnumOption(lower_name, argument, TABLE_RESOLUTIONS);
+	} else if (lower_name == "max_table_metadata_staleness") {
+		attach_options.max_table_metadata_staleness_micros = ParseStaleness(lower_name, argument);
+	} else if (lower_name == "allowed_namespaces" || lower_name == "denied_namespaces") {
+		return true;
 	} else if (lower_name == "default_schema") {
 		if (argument.IsNull()) {
 			default_schema = std::nullopt;
@@ -93,6 +109,23 @@ unique_ptr<Catalog> IcebergAttach::Attach(optional_ptr<StorageExtensionInfo> sto
 	    make_uniq<IcebergCatalog>(db, options.access_mode, input.attach_options, info.path, std::move(backend));
 	catalog->SetAttachOptions(options.options);
 
+	auto read_namespaces = [&](const Value &argument) {
+		auto list = argument.DefaultCastAs(LogicalType::LIST(LogicalType::VARCHAR));
+		unordered_set<string> names;
+		for (auto &item : ListValue::GetChildren(list)) {
+			if (item.IsNull() || StringValue::Get(item).empty()) {
+				throw InvalidConfigurationException("Provide non-empty namespace names");
+			}
+			names.insert(catalog->FoldIdentifier(StringValue::Get(item)));
+		}
+		return names;
+	};
+	if (input.client_options.count("allowed_namespaces")) {
+		catalog->attach_options.allowed_namespaces = read_namespaces(input.client_options.at("allowed_namespaces"));
+	}
+	if (input.client_options.count("denied_namespaces")) {
+		catalog->attach_options.denied_namespaces = read_namespaces(input.client_options.at("denied_namespaces"));
+	}
 	auto default_schema = input.default_schema;
 	if (default_schema) {
 		default_schema = Identifier(catalog->FoldIdentifier(default_schema->GetIdentifierName()));
@@ -103,6 +136,10 @@ unique_ptr<Catalog> IcebergAttach::Attach(optional_ptr<StorageExtensionInfo> sto
 		return std::move(catalog);
 	}
 	auto &schema_name = default_schema->GetIdentifierName();
+	if (!catalog->NamespaceAllowed(schema_name)) {
+		throw InvalidConfigurationException(
+		    "Choose a DEFAULT_SCHEMA included by ALLOWED_NAMESPACES and DENIED_NAMESPACES");
+	}
 	auto &catalog_backend = catalog->GetBackend();
 	auto ns = catalog_backend.ParseNamespace(schema_name);
 	switch (policy) {

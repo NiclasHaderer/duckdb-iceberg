@@ -79,6 +79,21 @@ does not exist
 statement ok
 ROLLBACK;
 
+query I
+SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',
+	'{"method":"POST","path":"/v1/namespaces/default/views","status":200,"body":{}}');
+----
+204
+
+statement ok
+CREATE VIEW my_datalake.default."eu.summary" AS SELECT 44 AS n;
+
+query TI
+SELECT view_name, contains(sql, '44') FROM duckdb_views()
+WHERE database_name = 'my_datalake' AND view_name = 'eu.summary';
+----
+eu.summary	true
+
 # Expiration uses the schema already resolved by the transaction, even without permission to list namespaces.
 query I
 SELECT status FROM iceberg_test_catalog_request('POST', '/__test/response',

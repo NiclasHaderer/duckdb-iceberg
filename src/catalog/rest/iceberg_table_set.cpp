@@ -20,6 +20,7 @@
 #include "catalog/rest/api/catalog_utils.hpp"
 #include "common/iceberg_constants.hpp"
 #include "catalog/rest/iceberg_catalog.hpp"
+#include "catalog/rest/iceberg_schema_set.hpp"
 #include "catalog/rest/iceberg_request_executor.hpp"
 #include "catalog/rest/iceberg_table_prefetch.hpp"
 #include "catalog/rest/catalog_entry/table/iceberg_table_schema_version.hpp"
@@ -37,77 +38,110 @@ namespace duckdb {
 IcebergTableSet::IcebergTableSet(IcebergSchemaEntry &schema) : schema(schema), catalog(schema.ParentCatalog()) {
 }
 
-bool IcebergTableSet::FillEntry(ClientContext &context, IcebergTable &table) {
-	if (TryFillEntryFromCache(context, table)) {
-		return true;
-	}
+bool IcebergTableSet::FillEntry(ClientContext &context, const shared_ptr<IcebergTable> &table) {
 	auto &backend = catalog.Cast<IcebergCatalog>().GetBackend();
+	if (auto cache = backend.GetTableCache()) {
+		auto cached = cache->GetCachedTable(context, table->GetEntryId());
+		if (cached) {
+			// Use the cached result instead of making a new request
+			table->InitializeFromCatalogResponse(context, std::move(cached));
+			return true;
+		}
+	}
 	auto &transaction = IcebergTransaction::Get(context, catalog);
-	auto prefetch = transaction.TryGetTablePrefetch();
-	if (prefetch) {
+	if (auto prefetch = transaction.TryGetTablePrefetch()) {
 		IcebergLoadTableOp::Result prefetched;
 		shared_ptr<IcebergTableLoad> prefetched_load;
-		if (prefetch->TryTakeResult(table.GetEntryId(), prefetched, prefetched_load)) {
+		if (prefetch->TryTakeResult(table->GetEntryId(), prefetched, prefetched_load)) {
 			return ApplyLoadResult(context, table, std::move(prefetched), *prefetched_load);
 		}
 	}
-	auto load = backend.CreateTableLoad(table.GetEntryId());
-	auto result = load->Execute(context);
-	return ApplyLoadResult(context, table, std::move(result), *load);
+	auto load = backend.CreateTableLoad(table->GetEntryId());
+	return ApplyLoadResult(context, table, load->Execute(context), *load);
 }
 
-bool IcebergTableSet::TryFillEntryFromCache(ClientContext &context, IcebergTable &table) {
-	// If the table is already loaded, no need to fill again
-	if (!table.schema_versions.empty()) {
-		return true;
-	}
-
-	auto cache = catalog.Cast<IcebergCatalog>().GetBackend().GetTableCache();
-	if (!cache) {
-		return false;
-	}
-	auto cached_result = cache->GetCachedTable(context, table.GetEntryId());
-	if (!cached_result) {
-		return false;
-	}
-	// Use the cached result instead of making a new request
-	table.InitializeFromCatalogResponse(context, std::move(cached_result));
-	return true;
-}
-
-bool IcebergTableSet::ApplyLoadResult(ClientContext &context, IcebergTable &table, IcebergLoadTableOp::Result result,
-                                      IcebergTableLoad &load) {
+bool IcebergTableSet::ApplyLoadResult(ClientContext &context, const shared_ptr<IcebergTable> &table,
+                                      IcebergLoadTableOp::Result result, IcebergTableLoad &load) {
 	if (result.error) {
 		// A missing table is reported as "does not exist". Surface every other error, including a table that
 		// exists but isn't an Iceberg table, and refused or failed requests
 		if (result.error->status == IcebergCatalogStatus::NOT_FOUND) {
+			annotated_lock_guard<annotated_mutex> guard(entry_lock);
+			if (load.PublishMissing()) {
+				entries.erase(table->name);
+			}
 			return false;
 		}
 		result.error->Throw();
 	}
-	table.InitializeFromCatalogResponse(context, std::move(result.value), load);
+	table->InitializeFromCatalogResponse(context, std::move(result.value));
+	annotated_lock_guard<annotated_mutex> guard(entry_lock);
+	table->initialization_source = load.Publish(std::move(table->initialization_source));
+	if (table->initialization_source || !catalog.Cast<IcebergCatalog>().GetBackend().GetTableCache()) {
+		entries[table->name] = table;
+	}
 	return true;
 }
 
 namespace {
-
-struct PendingTableLoad {
-	explicit PendingTableLoad(IcebergTable &table) : table(table) {
-	}
-
-	IcebergTable &table;
-	shared_ptr<IcebergTableLoad> load;
-	shared_ptr<IcebergRequestResult<IcebergLoadTableOp::Result>> result;
-};
 
 //! Listings that catalog discovery skips are refused quietly, with a warning in the log
 void WarnRefusedListing(ClientContext &context, const IcebergCatalogError &error) {
 	DUCKDB_LOG_WARNING(context, "Iceberg catalog refused a listing: %s", error.error.RawMessage());
 }
 
-void WarnTableLoadFailure(ClientContext &context, IcebergTable &table, const ErrorData &error) {
-	DUCKDB_LOG_WARNING(context, "Could not resolve the columns of Iceberg table '%s' while listing: %s",
-	                   table.GetEntryId().ToString(), error.RawMessage());
+template <class LISTED, class SCHEDULE>
+bool RefreshObjects(ClientContext &context, IcebergCatalogBackend &backend, const IcebergListEntriesOp &request,
+                    LISTED listed, SCHEDULE schedule) {
+	// The local executor drains on scope exit. Each task retains its result storage until it finishes.
+	IcebergRequestExecutor executor(context, backend);
+	IcebergListEntriesOp::Result listing;
+	try {
+		listing = executor.WaitAndTakeResult(*executor.Schedule(request));
+	} catch (std::exception &ex) {
+		context.InterruptCheck();
+		if (executor.HasError()) {
+			throw;
+		}
+		DUCKDB_LOG_WARNING(context, "Could not list Iceberg objects: %s", ex.what());
+		return false;
+	}
+	// A refused listing says nothing about which tables exist, so the cache is left untouched.
+	if (listing.error) {
+		WarnRefusedListing(context, *listing.error);
+		return false;
+	}
+	if (!listed(listing.value)) {
+		return false;
+	}
+	auto &scheduler = TaskScheduler::GetScheduler(context);
+	// Regular workers can also execute async tasks. NumberOfThreads includes the calling thread.
+	const auto window = MinValue<idx_t>(8, scheduler.NumberOfThreads() + scheduler.NumberOfAsyncThreads());
+	auto it = listing.value.begin();
+	deque<decltype(schedule(executor, it->name))> pending;
+	bool complete = true;
+	for (auto &item : listing.value) {
+		while (it != listing.value.end() && pending.size() < window) {
+			context.InterruptCheck();
+			pending.push_back(schedule(executor, it++->name));
+		}
+		// The task owns its result holder even if this window slot is released before task cleanup finishes.
+		auto load = std::move(pending.front());
+		pending.pop_front();
+		try {
+			load(item.name);
+		} catch (std::exception &ex) {
+			context.InterruptCheck();
+			if (executor.HasError() || ErrorData(ex).Type() == ExceptionType::INTERRUPT) {
+				throw;
+			}
+			complete = false;
+			DUCKDB_LOG_WARNING(context, "Could not resolve Iceberg object '%s': %s", item.name, ex.what());
+		}
+	}
+	// Join at the refresh boundary. Exceptions instead cancel and drain through the executor's destructor.
+	executor.Drain();
+	return complete;
 }
 
 optional_ptr<IcebergTable> GetVisibleTable(IcebergTransaction &transaction, IcebergTable &listed_table) {
@@ -124,66 +158,98 @@ optional_ptr<IcebergTable> GetVisibleTable(IcebergTransaction &transaction, Iceb
 
 } // namespace
 
-void IcebergTableSet::ScanEagerEntries(ClientContext &context, const std::function<void(CatalogEntry &)> &callback) {
-	auto &backend = catalog.Cast<IcebergCatalog>().GetBackend();
-	auto &transaction = IcebergTransaction::Get(context, catalog);
-	auto &scheduler = TaskScheduler::GetScheduler(context);
-	// Regular workers can also execute async tasks; NumberOfThreads includes the calling thread.
-	const auto window_size = MinValue<idx_t>(8, scheduler.NumberOfThreads() + scheduler.NumberOfAsyncThreads());
-	deque<unique_ptr<PendingTableLoad>> pending;
-	IcebergRequestExecutor executor(context, backend);
-	auto entry = entries.begin();
-
-	auto schedule_next = [&]() {
-		context.InterruptCheck();
-		auto &table = *entry->second;
-		transaction.tables[table.GetEntryId()] = entry->second;
-		++entry;
-		auto load = make_uniq<PendingTableLoad>(table);
-		bool needs_load = false;
-		try {
-			needs_load = !TryFillEntryFromCache(context, table);
-		} catch (std::exception &ex) {
-			context.InterruptCheck();
-			WarnTableLoadFailure(context, table, ErrorData(ex));
-		}
-		if (needs_load) {
-			load->load = backend.CreateTableLoad(table.GetEntryId());
-			load->result = executor.Schedule(IcebergLoadTableOp {load->load});
-		}
-		pending.push_back(std::move(load));
-	};
-
-	while (entry != entries.end() && pending.size() < window_size) {
-		schedule_next();
+bool IcebergTableSet::Refresh(ClientContext &context) {
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	auto &backend = ic.GetBackend();
+	idx_t generation;
+	{
+		annotated_lock_guard<annotated_mutex> guard(entry_lock);
+		generation = changes;
+		listed_tables = false;
 	}
-	while (!pending.empty()) {
-		auto load = std::move(pending.front());
-		pending.pop_front();
-		if (load->result) {
-			try {
-				ApplyLoadResult(context, load->table, executor.WaitAndTakeResult(*load->result), *load->load);
-			} catch (std::exception &ex) {
-				ErrorData error(ex);
-				if (error.Type() == ExceptionType::INTERRUPT || executor.HasError()) {
-					throw;
-				}
-				context.InterruptCheck();
-				WarnTableLoadFailure(context, load->table, error);
+	auto list_tables = [&](const vector<IcebergListedEntry> &tables) {
+		annotated_lock_guard<annotated_mutex> guard(entry_lock);
+		if (generation != changes) {
+			return false;
+		}
+		ApplyListResult(tables);
+		listed_tables = true;
+		return true;
+	};
+	auto schedule_table = [&](IcebergRequestExecutor &executor, const string &name) {
+		shared_ptr<IcebergTableLoad> load = backend.CreateTableLoad(schema.GetEntryId(name));
+		auto result = executor.Schedule(IcebergLoadTableOp {load});
+		return [&, load, result](const string &name) {
+			auto table = IcebergTable::CreatePlaceholder(ic, schema, name);
+			ApplyLoadResult(context, table, executor.WaitAndTakeResult(*result), *load);
+		};
+	};
+	IcebergNamespace ns(schema.namespace_items);
+	bool success = RefreshObjects(context, backend, {ns, IcebergEntryKind::TABLE}, list_tables, schedule_table);
+	if (!backend.Capabilities().list_views || !backend.Capabilities().load_views) {
+		return success;
+	}
+	auto list_views = [&](const vector<IcebergListedEntry> &views) {
+		unordered_set<string> listed;
+		for (auto &view : views) {
+			listed.insert(view.name);
+		}
+		annotated_lock_guard<annotated_mutex> guard(entry_lock);
+		if (generation != changes) {
+			return false;
+		}
+		for (auto it = listed_views.begin(); it != listed_views.end();) {
+			if (!listed.count(it->first)) {
+				it = listed_views.erase(it);
+			} else {
+				++it;
 			}
 		}
-		// Refill before invoking the callback, so requests can overlap both consumption and callback work.
-		// The task owns its result holder even if this window slot is released before task cleanup finishes.
-		if (entry != entries.end()) {
-			schedule_next();
-		}
-		auto visible_table = GetVisibleTable(transaction, load->table);
-		if (visible_table) {
-			callback(GetScanEntry(*visible_table));
-		}
+		return true;
+	};
+	auto schedule_view = [&](IcebergRequestExecutor &executor, const string &name) {
+		auto result = executor.Schedule(IcebergLoadViewOp {schema.GetEntryId(name)});
+		return [&, result](const string &name) {
+			auto view = LoadViewEntry(context, name, executor.WaitAndTakeResult(*result), true);
+			annotated_lock_guard<annotated_mutex> guard(entry_lock);
+			if (generation == changes) {
+				if (view) {
+					listed_views[name] = std::move(view);
+				} else {
+					listed_views.erase(name);
+				}
+			}
+		};
+	};
+	success &= RefreshObjects(context, backend, {ns, IcebergEntryKind::VIEW}, list_views, schedule_view);
+	return success;
+}
+
+void IcebergTableSet::Invalidate() {
+	annotated_lock_guard<annotated_mutex> guard(entry_lock);
+	for (auto &entry : entries) {
+		entry.second->InvalidateCachedTable(true);
 	}
-	// Join at the scan boundary. Exceptions instead cancel and drain through the executor's destructor.
-	executor.Drain();
+	++changes;
+}
+
+void IcebergTableSet::PublishCommitted(const IcebergTable &table) {
+	auto copy = make_shared_ptr<IcebergTable>(table.Copy());
+	copy->InitSchemaVersions();
+	annotated_lock_guard<annotated_mutex> guard(entry_lock);
+	table.InvalidateCachedTable(false);
+	entries[table.name] = std::move(copy);
+	++changes;
+}
+
+void IcebergTableSet::SetView(const string &name, shared_ptr<ViewCatalogEntry> view) {
+	annotated_lock_guard<annotated_mutex> guard(entry_lock);
+	if (view) {
+		listed_views[name] = std::move(view);
+	} else {
+		listed_views.erase(name);
+	}
+	++changes;
 }
 
 CatalogEntry &IcebergTableSet::GetScanEntry(IcebergTable &table_info) const {
@@ -222,28 +288,45 @@ IcebergTableSchemaVersion &IcebergTableSet::GetOrCreateDummy(IcebergTable &table
 }
 
 void IcebergTableSet::Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback) {
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	ic.GetSchemas().RefreshIfNeeded(context);
 	annotated_lock_guard<annotated_mutex> lock(entry_lock);
-	LoadEntriesInternal(context);
-	if (catalog.Cast<IcebergCatalog>().attach_options.table_resolution == IcebergTableResolution::EAGER) {
-		ScanEagerEntries(context, callback);
-		return;
-	}
 	auto &transaction = IcebergTransaction::Get(context, catalog);
+	if (ic.attach_options.table_resolution == IcebergTableResolution::LAZY ||
+	    (!listed_tables && transaction.looked_up_entries.count(schema.GetNamespaceKey()))) {
+		LoadEntriesInternal(context);
+	}
 	for (auto &entry : entries) {
 		auto &table = *entry.second;
-		transaction.tables[table.GetEntryId()] = entry.second;
+		transaction.scanned_tables.emplace(table, entry.second);
 		auto visible_table = GetVisibleTable(transaction, table);
 		if (visible_table) {
 			callback(GetScanEntry(*visible_table));
 		}
 	}
+	for (auto &entry : transaction.current_table_data) {
+		if (entry.second.IsAlive() && entry.first.ns.levels == schema.namespace_items &&
+		    !entries.count(entry.first.name)) {
+			callback(GetScanEntry(entry.second.GetInfo()));
+		}
+	}
 }
 
 void IcebergTableSet::ScanTables(ClientContext &context, const std::function<void(IcebergTable &)> &callback) {
-	annotated_lock_guard<annotated_mutex> lock(entry_lock);
-	LoadEntriesInternal(context);
-	for (auto &entry : entries) {
-		callback(*entry.second);
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	vector<string> names;
+	{
+		annotated_lock_guard<annotated_mutex> lock(entry_lock);
+		LoadEntriesInternal(context);
+		for (auto &entry : entries) {
+			names.push_back(entry.first);
+		}
+	}
+	for (auto &name : names) {
+		auto table = IcebergTable::CreatePlaceholder(ic, schema, name);
+		if (FillEntry(context, table)) {
+			callback(*table);
+		}
 	}
 }
 
@@ -261,6 +344,7 @@ void IcebergTableSet::DropEntry(ClientContext &context, DropInfo &info, bool del
 		throw NotImplementedException("DROP TABLE <table_name> CASCADE is not supported for Iceberg tables currently");
 	}
 	if (delete_entry) {
+		++changes;
 		entries.erase(entry);
 		return;
 	}
@@ -278,6 +362,7 @@ void IcebergTableSet::RenameEntry(const string &name, const string &new_name, Ic
 	if (source == entries.end()) {
 		throw CatalogException("Table %s does not exist", name);
 	}
+	++changes;
 	entries.erase(source);
 	shared_ptr<IcebergTable> old_version;
 	CreateEntryInternal(new_name, std::move(new_table), old_version);
@@ -312,11 +397,11 @@ void IcebergTableSet::LoadEntriesInternal(ClientContext &context) {
 		// A later explicit lookup in this transaction must retry and report the permission error.
 		return;
 	}
-	ApplyListResult(std::move(tables.value));
+	ApplyListResult(tables.value);
 	iceberg_transaction.listed_schemas.insert(schema.GetNamespaceKey());
 }
 
-void IcebergTableSet::ApplyListResult(vector<IcebergListedEntry> tables) {
+void IcebergTableSet::ApplyListResult(const vector<IcebergListedEntry> &tables) {
 	auto &ic_catalog = catalog.Cast<IcebergCatalog>();
 	// A refused listing says nothing about which tables exist, so it never reaches this point.
 	{
@@ -332,6 +417,7 @@ void IcebergTableSet::ApplyListResult(vector<IcebergListedEntry> tables) {
 		// Tables created in this transaction live on the transaction, not here, so they are safe.
 		for (auto it = entries.begin(); it != entries.end();) {
 			if (listed.find(it->first) == listed.end()) {
+				it->second->InvalidateCachedTable(false);
 				it = entries.erase(it);
 			} else {
 				++it;
@@ -633,17 +719,12 @@ optional_ptr<CatalogEntry> IcebergTableSet::GetEntry(ClientContext &context, con
 	}
 	auto new_version = IcebergTable::CreatePlaceholder(ic_catalog, schema, table_name);
 	auto &table_info = *new_version;
-	if (!FillEntry(context, table_info)) {
+	if (!FillEntry(context, new_version)) {
 		//! The table doesn't exist in the catalog
 		iceberg_transaction.SetLatestTableState(table_id, IcebergTableStatus::MISSING);
 		return nullptr;
 	}
 
-	{
-		annotated_lock_guard<annotated_mutex> l(entry_lock);
-		entries[table_name] = new_version;
-	}
-	iceberg_transaction.tables[table_id] = new_version;
 	auto &state = iceberg_transaction.SetCatalogTableState(new_version);
 	if (iceberg_transaction.StartedBefore(context, table_info.GetMetadata().last_updated_ms)) {
 		state.GetOrCreateTransactionInfo(context);
@@ -740,6 +821,16 @@ optional_ptr<CatalogEntry> IcebergTableSet::GetViewEntry(ClientContext &context,
 
 optional_ptr<CatalogEntry> IcebergTableSet::ApplyViewLoadResult(ClientContext &context, const string &view_name,
                                                                 IcebergLoadViewOp::Result get_view_result) {
+	auto view = LoadViewEntry(context, view_name, std::move(get_view_result), false);
+	if (!view) {
+		return nullptr;
+	}
+	auto &transaction = IcebergTransaction::Get(context, catalog);
+	return transaction.views.emplace(schema.GetEntryId(view_name), std::move(view)).first->second.get();
+}
+
+unique_ptr<ViewCatalogEntry> IcebergTableSet::LoadViewEntry(ClientContext &context, const string &view_name,
+                                                            IcebergLoadViewOp::Result get_view_result, bool listing) {
 	if (get_view_result.error) {
 		if (get_view_result.error->status == IcebergCatalogStatus::NOT_FOUND) {
 			// View legitimately does not exist in the catalog — let DuckDB report "View ... does not exist".
@@ -806,26 +897,55 @@ optional_ptr<CatalogEntry> IcebergTableSet::ApplyViewLoadResult(ClientContext &c
 		for (auto &view_schema : metadata.schemas) {
 			if (view_schema.object_1.schema_id && *view_schema.object_1.schema_id == current_version->schema_id) {
 				for (auto &field : view_schema.struct_type.fields) {
-					view_info->aliases.emplace_back(field->name);
+					if (listing) {
+						view_info->names.emplace_back(field->name);
+						view_info->types.push_back(IcebergColumnDefinition::ParseStructField(*field)->type);
+					} else {
+						view_info->aliases.emplace_back(field->name);
+					}
 				}
 				break;
 			}
 		}
 	}
 
-	unique_ptr<ViewCatalogEntry> view_entry;
-	if (unsupported_reason.empty()) {
-		view_entry = make_uniq<IcebergViewEntry>(catalog, schema, *view_info);
-	} else {
-		view_entry = make_uniq<UnsupportedIcebergViewEntry>(catalog, schema, *view_info, unsupported_reason);
+	if (!unsupported_reason.empty()) {
+		return make_uniq<UnsupportedIcebergViewEntry>(catalog, schema, *view_info, unsupported_reason);
 	}
-	auto result = view_entry.get();
-	auto &iceberg_transaction = IcebergTransaction::Get(context, catalog);
-	iceberg_transaction.views.emplace(schema.GetEntryId(view_name), std::move(view_entry));
-	return result;
+	if (listing) {
+		return make_uniq<ViewCatalogEntry>(catalog, schema, *view_info);
+	}
+	return make_uniq<IcebergViewEntry>(catalog, schema, *view_info);
 }
 
 void IcebergTableSet::ScanViews(ClientContext &context, const std::function<void(CatalogEntry &)> &callback) {
+	auto &ic = catalog.Cast<IcebergCatalog>();
+	if (ic.attach_options.table_resolution == IcebergTableResolution::EAGER) {
+		ic.GetSchemas().RefreshIfNeeded(context);
+		auto &tx = IcebergTransaction::Get(context, catalog);
+		vector<shared_ptr<ViewCatalogEntry>> views;
+		{
+			annotated_lock_guard<annotated_mutex> guard(entry_lock);
+			for (auto &view : listed_views) {
+				auto id = schema.GetEntryId(view.first);
+				if (!tx.deleted_views.count(id) && !tx.created_views.count(id)) {
+					views.push_back(view.second);
+				}
+			}
+		}
+		for (auto &view : views) {
+			tx.scanned_views.emplace(*view, view);
+			callback(*view);
+		}
+		for (auto &created : tx.created_views) {
+			if (created.first.ns.levels == schema.namespace_items) {
+				if (auto entry = GetViewEntry(context, created.first.name)) {
+					callback(*entry);
+				}
+			}
+		}
+		return;
+	}
 	// Copy the listing before invoking callbacks: binding a view may resolve other schemas.
 	auto names = LoadViewEntries(context);
 	auto &transaction = IcebergTransaction::Get(context, catalog);

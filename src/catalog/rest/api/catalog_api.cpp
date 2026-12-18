@@ -424,7 +424,7 @@ IcebergListSchemasRequest::IcebergListSchemasRequest(vector<string> parent) : pa
 }
 
 IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &context, IcebergRestBackend &catalog) const {
-	vector<IRCAPISchema> result;
+	IcebergListSchemasResult result;
 	string page_token = "";
 	do {
 		auto url_builder = catalog.GetBaseUrl();
@@ -447,7 +447,8 @@ IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &conte
 				// results.
 				DUCKDB_LOG_WARNING(context, "GET %s returned %s", url_builder.GetURLEncoded(),
 				                   EnumUtil::ToString(response->status));
-				// return empty result if user cannot list schemas.
+				// A partial listing cannot tell us which namespaces were dropped.
+				result.complete = false;
 				return result;
 			}
 			auto url = url_builder.GetURLEncoded();
@@ -463,18 +464,13 @@ IcebergListSchemasResult IcebergListSchemasRequest::Execute(ClientContext &conte
 		}
 		auto &schemas = *list_namespaces_response.namespaces;
 		for (auto &schema : schemas) {
-			IRCAPISchema schema_result;
-			schema_result.catalog_name = catalog.GetName().GetIdentifierName();
-			schema_result.items = std::move(schema.value);
-
 			if (catalog.options.support_nested_namespaces) {
-				auto new_parent = parent;
-				new_parent.push_back(schema_result.items.back());
-				auto nested_namespaces = IcebergListSchemasRequest(std::move(new_parent)).Execute(context, catalog);
-				result.insert(result.end(), std::make_move_iterator(nested_namespaces.begin()),
-				              std::make_move_iterator(nested_namespaces.end()));
+				auto nested = IcebergListSchemasRequest(schema.value).Execute(context, catalog);
+				result.complete &= nested.complete;
+				result.namespaces.insert(result.namespaces.end(), std::make_move_iterator(nested.namespaces.begin()),
+				                         std::make_move_iterator(nested.namespaces.end()));
 			}
-			result.push_back(schema_result);
+			result.namespaces.emplace_back(std::move(schema.value));
 		}
 
 		if (list_namespaces_response.next_page_token) {

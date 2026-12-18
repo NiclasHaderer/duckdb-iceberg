@@ -247,14 +247,8 @@ bool IcebergRestBackend::NamespaceExists(ClientContext &context, const IcebergNa
 	return IRCAPI::VerifySchemaExistence(context, *this, ns.levels);
 }
 
-vector<IcebergNamespace> IcebergRestBackend::ListNamespaces(ClientContext &context, const IcebergNamespace &parent) {
-	auto schemas = IcebergListSchemasRequest(parent.levels).Execute(context, *this);
-	vector<IcebergNamespace> result;
-	result.reserve(schemas.size());
-	for (auto &schema : schemas) {
-		result.emplace_back(std::move(schema.items));
-	}
-	return result;
+IcebergNamespaceListing IcebergRestBackend::ListNamespaces(ClientContext &context, const IcebergNamespace &parent) {
+	return IcebergListSchemasRequest(parent.levels).Execute(context, *this);
 }
 
 IcebergCatalogResult<case_insensitive_map_t<string>>
@@ -345,6 +339,10 @@ public:
 		return nullptr;
 	}
 
+	bool PublishMissing() override {
+		return publication->TryPublish(nullptr, {});
+	}
+
 private:
 	IcebergRestBackend &backend;
 	unique_ptr<LoadTableCachePublication> publication;
@@ -373,11 +371,9 @@ void IcebergRestBackend::OnTableCreated(const IcebergEntryId &table_id, shared_p
 
 void IcebergRestBackend::OnTableChanged(const IcebergEntryId &table_id, optional_ptr<const IcebergLoadedTable> table,
                                         bool dropped) {
-	// Without MAX_TABLE_STALENESS a changed table is revalidated on its next load anyway
-	if (!dropped && !options.max_table_staleness_micros.IsValid()) {
-		return;
-	}
-	table_request_cache.EvictIfCurrent(table_id, table);
+	// Without MAX_TABLE_STALENESS the next load revalidates the ETag. Still cancel any pre-write publication.
+	table_request_cache.EvictIfCurrent(table_id,
+	                                   dropped || options.max_table_staleness_micros.IsValid() ? table : nullptr);
 }
 
 IcebergCatalogResult<shared_ptr<const IcebergLoadedView>> IcebergRestBackend::LoadView(ClientContext &context,

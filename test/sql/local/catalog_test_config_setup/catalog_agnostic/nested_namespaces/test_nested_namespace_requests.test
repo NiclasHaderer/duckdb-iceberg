@@ -102,21 +102,24 @@ GET	namespaces/nr_missing
 statement ok
 CALL truncate_duckdb_logs();
 
-# without the option a listing is one request
+# A refresh without the option only lists the root namespace.
+statement ok
+CALL iceberg_force_refresh_metadata('my_datalake');
+
 query I
 select count(*) from duckdb_schemas() where database_name = 'my_datalake' and schema_name = 'nr_parent';
 ----
 1
 
 query TT
-from catalog_requests();
+from catalog_requests() where path = 'namespaces' or path like 'namespaces?%';
 ----
 GET	namespaces
 
 statement ok
 CALL truncate_duckdb_logs();
 
-# however many namespaces there are
+# Creating a namespace updates the listing without another request.
 statement ok
 create schema my_datalake.nr_parent.nr_child.nr_leaf;
 
@@ -131,7 +134,6 @@ select count(*) from duckdb_schemas() where database_name = 'my_datalake' and sc
 query TT
 from catalog_requests();
 ----
-GET	namespaces
 
 statement ok
 CALL disable_logging();
@@ -145,15 +147,17 @@ statement ok
 CALL enable_logging('HTTP');
 
 statement ok
+CALL iceberg_force_refresh_metadata('nested_lake');
+
+statement ok
 set variable nested_lake_namespaces = (select count(*) from duckdb_schemas() where database_name = 'nested_lake');
 
-# The database-name predicate restricts the listing to nested_lake. It requests the root
-# and lists each namespace once with that namespace as the parent.
+# Refresh requests the root and lists each namespace once with that namespace as the parent.
 query III
 select count(*) = 1 + getvariable('nested_lake_namespaces'),
 	count(*) filter (path = 'namespaces'),
 	count(*) filter (path like 'namespaces?%') = getvariable('nested_lake_namespaces')
-from catalog_requests();
+from catalog_requests() where path = 'namespaces' or path like 'namespaces?%';
 ----
 true	1	true
 

@@ -10,7 +10,6 @@
 
 namespace duckdb {
 class IcebergTransaction;
-struct IRCAPISchema;
 
 class IcebergSchemaEntry : public SchemaCatalogEntry {
 public:
@@ -69,6 +68,8 @@ public:
 	}
 
 private:
+	unique_ptr<CatalogEntry> refresh_macro;
+	mutex macro_lock;
 	IcebergTableSet &GetCatalogSet(CatalogType type);
 	// does the schema actually exist? default is true, but this is set to false
 	// when a verify schema request is made.

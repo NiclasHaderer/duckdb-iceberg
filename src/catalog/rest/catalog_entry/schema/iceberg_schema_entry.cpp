@@ -2,6 +2,8 @@
 #include "common/iceberg_decimal.hpp"
 
 #include "duckdb/parser/column_list.hpp"
+#include "duckdb/catalog/default/default_table_functions.hpp"
+#include "duckdb/common/sql_identifier.hpp"
 #include "duckdb/common/type_visitor.hpp"
 #include "duckdb/parser/constraints/list.hpp"
 #include "duckdb/parser/expression/cast_expression.hpp"
@@ -1286,6 +1288,9 @@ void IcebergSchemaEntry::Scan(ClientContext &context, CatalogType type,
 		GetCatalogSet(type).ScanViews(context, callback);
 		return;
 	}
+	if (catalog.Cast<IcebergCatalog>().attach_options.table_resolution == IcebergTableResolution::EAGER) {
+		tables.ScanViews(context, callback);
+	}
 	GetCatalogSet(type).Scan(context, callback);
 }
 void IcebergSchemaEntry::Scan(CatalogType type, const std::function<void(CatalogEntry &)> &callback) {
@@ -1295,6 +1300,18 @@ void IcebergSchemaEntry::Scan(CatalogType type, const std::function<void(Catalog
 optional_ptr<CatalogEntry> IcebergSchemaEntry::LookupEntry(CatalogTransaction transaction,
                                                            const EntryLookupInfo &original_lookup_info) {
 	auto type = original_lookup_info.GetCatalogType();
+	if (type == CatalogType::TABLE_FUNCTION_ENTRY &&
+	    original_lookup_info.GetEntryIdentifier() == "force_refresh_metadata") {
+		lock_guard<mutex> guard(macro_lock);
+		if (!refresh_macro) {
+			auto sql = "FROM iceberg_force_refresh_metadata(" +
+			           SQLString::ToString(catalog.GetName().GetIdentifierName()) + ")";
+			DefaultTableMacro macro {
+			    DEFAULT_SCHEMA, "force_refresh_metadata", {nullptr}, {{nullptr, nullptr}}, sql.c_str()};
+			refresh_macro = DefaultTableFunctionGenerator::CreateTableMacroEntry(catalog, *this, macro);
+		}
+		return refresh_macro.get();
+	}
 	if (type != CatalogType::SCHEMA_ENTRY && !CatalogTypeIsSupported(type)) {
 		return nullptr;
 	}

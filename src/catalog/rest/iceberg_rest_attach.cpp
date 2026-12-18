@@ -77,16 +77,7 @@ void IcebergRestBackend::ParseOptions(IcebergAttachInput &input, IcebergRestOpti
 		} else if (lower_name == "encode_entire_prefix") {
 			attach_options.encode_entire_prefix = argument.DefaultCastAs(LogicalType::BOOLEAN).GetValue<bool>();
 		} else if (lower_name == "max_table_staleness") {
-			auto interval_option = argument.DefaultCastAs(LogicalType::INTERVAL);
-			auto interval_value = interval_option.GetValue<interval_t>();
-			int64_t interval_in_micros = 0;
-			if (!Interval::TryGetMicro(interval_value, interval_in_micros)) {
-				throw ConversionException("Could not get interval information from %s", interval_option.ToString());
-			}
-			if (interval_in_micros < 0) {
-				throw InvalidConfigurationException("'max_table_staleness' cannot be negative");
-			}
-			attach_options.max_table_staleness_micros = interval_in_micros;
+			attach_options.max_table_staleness_micros = IcebergAttachInput::ParseStaleness(lower_name, argument);
 		} else {
 			attach_options.options.emplace(entry);
 		}
