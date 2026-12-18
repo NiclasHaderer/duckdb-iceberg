@@ -41,7 +41,7 @@ static void ForceRefresh(ClientContext &context, TableFunctionInput &input, Data
 		throw InvalidInputException("Provide the name of an attached Iceberg catalog");
 	}
 	auto &ic = catalog.Cast<IcebergCatalog>();
-	auto success = ic.schemas.Refresh(context, true);
+	auto success = ic.schemas.RefreshCatalogMetadataIfNeeded(context, true);
 	output.data[0].Append(Value::BOOLEAN(success));
 	output.SetCardinalityUnsafe(1);
 }

@@ -104,7 +104,7 @@ void IcebergSchemaSet::Scan(ClientContext &context, const std::function<void(Cat
 }
 
 vector<shared_ptr<IcebergSchemaEntry>> IcebergSchemaSet::GetEntries(ClientContext &context) {
-	Refresh(context, false);
+	RefreshCatalogMetadataIfNeeded(context, false);
 	annotated_lock_guard<annotated_mutex> l(entry_lock);
 	auto &iceberg_transaction = IcebergTransaction::Get(context, catalog);
 	LoadEntriesInternal(context);
@@ -287,20 +287,24 @@ IcebergSchemaSet::ApplyListResult(vector<IcebergNamespace> &schemas,
 	return result;
 }
 
-bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
+bool IcebergSchemaSet::RefreshCatalogMetadataIfNeeded(ClientContext &context, bool force) {
 	auto &ic = catalog.Cast<IcebergCatalog>();
+	// Metadata queries can use the entries already loaded while another refresh is in progress.
+	// An explicit refresh must wait and fetch a new listing of its own.
 	unique_lock<mutex> refresh(refresh_lock, std::defer_lock);
 	if (force) {
 		refresh.lock();
+		// A forced refresh can start before the previous listing expires. If it stops halfway
+		// through, the next scan should retry instead of reusing a partially updated catalog.
+		refreshed_at = {};
 	} else if (ic.attach_options.table_resolution == IcebergTableResolution::LAZY || !refresh.try_lock()) {
 		return true;
 	}
 	auto now = std::chrono::steady_clock::now();
 	auto interval = std::chrono::microseconds(ic.attach_options.max_table_metadata_staleness_micros);
-	if (!force && refreshed_at != std::chrono::steady_clock::time_point() && now - refreshed_at < interval) {
+	if (refreshed_at != std::chrono::steady_clock::time_point() && now - refreshed_at < interval) {
 		return true;
 	}
-	refreshed_at = {};
 	idx_t generation;
 	{
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
@@ -311,7 +315,6 @@ bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 	{
 		annotated_lock_guard<annotated_mutex> guard(entry_lock);
 		if (generation != namespace_changes) {
-			refreshed_at = now;
 			return false;
 		}
 		schemas = ApplyListResult(listing.namespaces, listing.children_complete);
@@ -323,6 +326,8 @@ bool IcebergSchemaSet::Refresh(ClientContext &context, bool force) {
 		success &= schema->tables.Refresh(context);
 	}
 	context.InterruptCheck();
+	// Retry an incomplete initial listing on the first scan. A persistent permission error
+	// should not trigger a full catalog walk on every subsequent scan.
 	if (!first_refresh || listing.complete) {
 		refreshed_at = now;
 	}

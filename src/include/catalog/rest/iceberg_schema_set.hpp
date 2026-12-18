@@ -22,7 +22,7 @@ public:
 	optional_ptr<CatalogEntry> GetEntry(ClientContext &context, const string &name, OnEntryNotFound if_not_found,
 	                                    bool list_if_unpinned = false);
 	void Scan(ClientContext &context, const std::function<void(CatalogEntry &)> &callback);
-	bool Refresh(ClientContext &context, bool force);
+	bool RefreshCatalogMetadataIfNeeded(ClientContext &context, bool force);
 	vector<shared_ptr<IcebergSchemaEntry>> GetEntries(ClientContext &context);
 	//! Create an entry for the given namespace without adding it to the set
 	shared_ptr<IcebergSchemaEntry> MakeEntry(ClientContext &context, vector<string> namespace_items);

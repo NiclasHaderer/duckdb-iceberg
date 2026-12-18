@@ -40,7 +40,7 @@ void IcebergCatalog::Initialize(bool load_builtin) {
 
 void IcebergCatalog::FinalizeLoad(optional_ptr<ClientContext> context) {
 	if (context && attach_options.table_resolution == IcebergTableResolution::EAGER) {
-		schemas.Refresh(*context, true);
+		schemas.RefreshCatalogMetadataIfNeeded(*context, true);
 	}
 }
 

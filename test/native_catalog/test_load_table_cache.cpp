@@ -176,19 +176,20 @@ TEST_CASE("A standalone metadata read does not supersede a pending discovery loa
 	REQUIRE(pending->TryPublish(pending->cached_result, pending->etag));
 }
 
-TEST_CASE("Discovery retries interrupted listings without looping on concurrent DDL", "[iceberg_cache]") {
+TEST_CASE("Discovery retries discarded namespace listings and interrupted table listings", "[iceberg_cache]") {
 	struct ListingRequest : NoneAuthorization {
 		using NoneAuthorization::NoneAuthorization;
 
 		unique_ptr<HTTPResponse> Request(RequestType type, ClientContext &context, const IRCEndpointBuilder &endpoint,
 		                                 HTTPHeaders &headers, const string &data) override {
 			auto result = NoneAuthorization::Request(type, context, endpoint, headers, data);
-			if (StringUtil::EndsWith(endpoint.GetURLEncoded(), "/tables") && ++listings == 1) {
+			if (StringUtil::EndsWith(endpoint.GetURLEncoded(), suffix) && ++listings == 1) {
 				after_list();
 			}
 			return result;
 		}
 
+		string suffix = "/tables";
 		idx_t listings = 0;
 		std::function<void()> after_list;
 	};
@@ -198,16 +199,26 @@ TEST_CASE("Discovery retries interrupted listings without looping on concurrent 
 	auto &table = test.Table();
 	test.Catalog().attach_options.table_resolution = IcebergTableResolution::EAGER;
 	auto &schemas = test.Catalog().GetSchemas();
+	REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
 	auto request = make_uniq<ListingRequest>(test.Catalog().GetAttached());
 	auto &listing = *request;
 	test.Rest().auth_handler = std::move(request);
 
+	SECTION("a schema change discards the listing and the next scan retries") {
+		listing.suffix = "/namespaces";
+		listing.after_list = [&] {
+			schemas.RemoveEntry("default", true);
+		};
+		REQUIRE_FALSE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		schemas.GetEntries(context);
+		CHECK(listing.listings == 2);
+	}
 	SECTION("an update to a listed table leaves the listing valid") {
 		listing.after_list = [&] {
 			table.schema.tables.PublishCommitted(table);
 		};
-		REQUIRE(schemas.Refresh(context, true));
-		REQUIRE(schemas.Refresh(context, false));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
 		CHECK(listing.listings == 1);
 	}
 	SECTION("a new table invalidates the in-flight listing") {
@@ -216,16 +227,16 @@ TEST_CASE("Discovery retries interrupted listings without looping on concurrent 
 			created.name = "new_table";
 			table.schema.tables.PublishCommitted(created);
 		};
-		REQUIRE_FALSE(schemas.Refresh(context, true));
-		REQUIRE(schemas.Refresh(context, false));
+		REQUIRE_FALSE(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
 		CHECK(listing.listings == 1);
 	}
-	SECTION("an interrupted listing does not advance the refresh time") {
+	SECTION("an interrupted forced refresh retries before the previous listing expires") {
 		listing.after_list = [] {
 			throw InterruptException();
 		};
-		REQUIRE_THROWS(schemas.Refresh(context, true));
-		REQUIRE(schemas.Refresh(context, false));
+		REQUIRE_THROWS(schemas.RefreshCatalogMetadataIfNeeded(context, true));
+		REQUIRE(schemas.RefreshCatalogMetadataIfNeeded(context, false));
 		CHECK(listing.listings == 2);
 	}
 }
